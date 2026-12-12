@@ -2,67 +2,92 @@ import { supabase } from "./supabase.js";
 
 export const statusFor = (cur, target) => (cur > target + 6 ? "crit" : cur > target + 2 ? "warn" : "ok");
 
-// Load everything the signed-in user owns and shape it the way the screens expect.
-export async function loadStores() {
-  const [s, r, c, u, rd] = await Promise.all([
-    supabase.from("stores").select("*").order("created_at"),
-    supabase.from("racks").select("*").order("code"),
-    supabase.from("cases").select("*").order("code"),
-    supabase.from("rtus").select("*").order("code"),
-    supabase.from("readings").select("case_id,recorded_at,temp_f").gte("recorded_at", new Date(Date.now() - 90 * 86400000).toISOString()).order("recorded_at").limit(50000),
-  ]);
-  const bad = [s, r, c, u, rd].find((x) => x.error);
-  if (bad) throw bad.error;
+// The API returns at most 1000 rows per request, so page through big tables.
+async function fetchAll(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
 
-  const hist = {};
-  (rd.data || []).forEach((p) => {
-    (hist[p.case_id] ||= []).push({ t: new Date(p.recorded_at).getTime(), temp: Number(p.temp_f) });
-  });
+// Load every store this person can see (their own + their team's) and shape it for the screens.
+export async function loadStores() {
+  const [sRes, racks, cases, rtus] = await Promise.all([
+    supabase.from("stores").select("*").order("created_at"),
+    fetchAll(() => supabase.from("racks").select("*").order("id")),
+    fetchAll(() => supabase.from("cases").select("*").order("id")),
+    fetchAll(() => supabase.from("rtus").select("*").order("id")),
+  ]);
+  if (sRes.error) throw sRes.error;
 
   const casesByRack = {};
-  (c.data || []).forEach((x) => {
-    const h = hist[x.id] || [];
-    const cur = x.cur_temp != null ? Number(x.cur_temp) : h.length ? h[h.length - 1].temp : 0;
+  cases.forEach((x) => {
     (casesByRack[x.rack_id] ||= []).push({
-      id: x.code, dbId: x.id, name: x.name, sys: x.sys, ctrlModel: x.controller_model || "", defrost: x.defrost || "", target: Number(x.target), band: 6,
-      status: x.status, cur, kind: "circuit", model: x.model, serial: x.serial, refrig: x.refrigerant,
-      location: x.location, pmDate: x.pm_date || "—", parts: x.parts || {},
+      id: x.code, dbId: x.id, name: x.name, sys: x.sys, ctrlModel: x.controller_model || "", defrost: x.defrost || "",
+      target: Number(x.target), band: 6, status: x.status, cur: x.cur_temp != null ? Number(x.cur_temp) : 0,
+      kind: "circuit", model: x.model, serial: x.serial, refrig: x.refrigerant, location: x.location,
+      pmDate: x.pm_date || "—", parts: x.parts || {},
       summary: x.summary || "No notes yet.",
       remark: x.remark || "No analysis yet. Pumpdown learns each case as you import more readings.",
-      photos: [], history: h,
+      photos: [], history: [],
     });
   });
+  Object.values(casesByRack).forEach((l) => l.sort((p, q) => p.id.localeCompare(q.id, undefined, { numeric: true })));
 
   const racksByStore = {};
-  (r.data || []).forEach((x) => {
+  racks.forEach((x) => {
     (racksByStore[x.store_id] ||= []).push({
       id: x.code, dbId: x.id, name: x.name || `Rack ${x.code}`, comps: x.comps || [], systems: x.systems || [],
       suction: x.suction, condenser: x.condenser, cases: casesByRack[x.id] || [],
     });
   });
+  Object.values(racksByStore).forEach((l) => l.sort((p, q) => p.id.localeCompare(q.id, undefined, { numeric: true })));
 
   const rtusByStore = {};
-  (u.data || []).forEach((x) => {
+  rtus.forEach((x) => {
     (rtusByStore[x.store_id] ||= []).push({
       id: x.code, dbId: x.id, kind: "rtu", name: x.name, type: x.unit_type, model: x.model, serial: x.serial,
       location: x.location, status: x.status, note: x.note, photos: [], pmDate: x.pm_date || "—", parts: x.parts || {},
     });
   });
 
-  return (s.data || []).map((x) => ({
-    id: x.id, number: x.number, name: x.name, address: x.address, phone: x.phone, controller: x.controller || "",
-    overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
+  return (sRes.data || []).map((x) => ({
+    id: x.id, ownerId: x.owner_id, number: x.number, name: x.name, address: x.address, phone: x.phone,
+    controller: x.controller || "", overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
   }));
 }
 
-export async function addStore({ name, number, address, phone, controller }) {
+// Readings are loaded per rack when you open a case (last 90 days).
+export async function loadHistory(ids) {
+  const out = Object.fromEntries(ids.map((i) => [i, []]));
+  if (!ids.length) return out;
+  const since = new Date(Date.now() - 90 * 86400000).toISOString();
+  const rows = await fetchAll(() => supabase.from("readings").select("case_id,recorded_at,temp_f").in("case_id", ids).gte("recorded_at", since).order("id"));
+  rows.forEach((p) => out[p.case_id].push({ t: new Date(p.recorded_at).getTime(), temp: Number(p.temp_f) }));
+  Object.values(out).forEach((l) => l.sort((p, q) => p.t - q.t));
+  return out;
+}
+
+export async function addStore({ name, number, address, phone, controller, ownerId }) {
   const { data, error } = await supabase
     .from("stores")
-    .insert({ name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller })
+    .insert({ owner_id: ownerId || undefined, name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller })
     .select()
     .single();
   if (error) throw error;
   return data;
+}
+
+export async function updateStore(id, f) {
+  const { error } = await supabase.from("stores").update({
+    name: (f.name || "").trim(), number: (f.number || "").trim(), address: (f.address || "").trim(),
+    phone: (f.phone || "").trim(), controller: f.controller || "",
+  }).eq("id", id);
+  if (error) throw error;
 }
 
 export async function deleteStore(id) {
@@ -136,6 +161,7 @@ export async function importReadings(storeId, rows, info = {}) {
     const { error: e4 } = await supabase.from("alarms").insert(alarms.map((a) => ({ ...a, state: "active", acked: false, created_at: recordedAt })));
     if (e4) throw e4;
   }
+  await supabase.rpc("log_event", { p_store: storeId, p_summary: `Imported ${info.file || "a report"}: ${list.length} cases in ${groups.length} rack(s)` });
   return { cases: list.length, racks: groups.length, alarms: alarms.length };
 }
 
@@ -174,4 +200,52 @@ export async function updateCase(dbId, f) {
   };
   const { error } = await supabase.from("cases").update(patch).eq("id", dbId);
   if (error) throw error;
+}
+
+// ── team, invites, notes, activity ──────────────────────────────────────────────────────
+export async function loadTeam() {
+  const { data, error } = await supabase.rpc("my_team");
+  if (error) throw error;
+  return data || [];
+}
+
+export async function loadInvites() {
+  const { data, error } = await supabase.from("invites").select("*").order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  return (data || []).map((i) => ({ id: i.id, code: i.code, role: i.role, label: i.label, used: !!i.used_by, expired: new Date(i.expires_at) < new Date(), inviterId: i.inviter_id }));
+}
+
+export async function createInvite(role, label) {
+  const { data, error } = await supabase.rpc("create_invite", { invite_role: role, invite_label: label || "" });
+  if (error) throw error;
+  return data;
+}
+
+export async function revokeInvite(code) {
+  const { error } = await supabase.rpc("revoke_invite", { invite_code: code });
+  if (error) throw error;
+}
+
+export async function loadNotes(storeId) {
+  const { data, error } = await supabase.from("notes").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  return (data || []).map((n) => ({ id: n.id, authorId: n.author_id, body: n.body, at: new Date(n.created_at).getTime() }));
+}
+
+export async function addNote(storeId, body) {
+  const { error } = await supabase.from("notes").insert({ store_id: storeId, body: body.trim() });
+  if (error) throw error;
+}
+
+export async function deleteNote(id) {
+  const { error } = await supabase.from("notes").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function loadAudit(storeId, limit = 50) {
+  let q = supabase.from("audit_log").select("id,at,actor_id,store_id,summary,action").order("at", { ascending: false }).limit(limit);
+  if (storeId) q = q.eq("store_id", storeId);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data || []).map((a) => ({ id: a.id, at: new Date(a.at).getTime(), actorId: a.actor_id, storeId: a.store_id, summary: a.summary, action: a.action }));
 }

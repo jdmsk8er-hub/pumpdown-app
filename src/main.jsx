@@ -4,8 +4,8 @@ import App, { P, F } from "./App.jsx";
 import { AuthScreen, PackagePicker } from "./Auth.jsx";
 import { supabase } from "./supabase.js";
 
-function Loading() {
-  return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>LOADING…</div>;
+function Loading({ text = "LOADING…" }) {
+  return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
 }
 
 function TrialBar({ profile }) {
@@ -46,6 +46,29 @@ function Root() {
     if (uid) loadProfile(uid);
   }, [uid, loadProfile]);
 
+  // Joining a team: an invite code from the link (kept in the browser) or saved with the account at sign-up
+  const inviteCode = (() => {
+    let c = "";
+    try { c = localStorage.getItem("pd_invite") || ""; } catch (e) {}
+    return c || session?.user?.user_metadata?.invite || "";
+  })();
+  const [joinTried, setJoinTried] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState("");
+  const canJoin = !!profile && !profile.parent_id && !profile.plan && profile.subscription_status === "incomplete" && !!inviteCode && !joinTried;
+  useEffect(() => {
+    if (!canJoin) return;
+    setJoinTried(true);
+    setJoining(true);
+    (async () => {
+      const { error } = await supabase.rpc("accept_invite", { invite_code: inviteCode });
+      try { localStorage.removeItem("pd_invite"); } catch (e) {}
+      if (error) setInviteMsg(error.message);
+      await loadProfile(uid);
+      setJoining(false);
+    })();
+  }, [canJoin]);
+
   const signOut = () => supabase.auth.signOut();
 
   if (session === undefined) return <Loading />;
@@ -60,11 +83,13 @@ function Root() {
       </div>
     );
   }
-  if (!profile.plan || profile.subscription_status === "incomplete") {
+  if (canJoin || joining) return <Loading text="JOINING YOUR TEAM…" />;
+  if (!profile.parent_id && (!profile.plan || profile.subscription_status === "incomplete")) {
     return <PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} />;
   }
   return (
     <>
+      {inviteMsg && <div style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}
       <TrialBar profile={profile} />
       <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />
     </>

@@ -25,6 +25,13 @@ function Shell({ children, wide }) {
 
 export function AuthScreen() {
   const [mode, setMode] = useState("signup"); // signup | login | reset
+  const [invite] = useState(() => {
+    try {
+      const c = new URLSearchParams(window.location.search).get("invite");
+      if (c) { localStorage.setItem("pd_invite", c.trim().toUpperCase()); return c.trim().toUpperCase(); }
+      return localStorage.getItem("pd_invite") || "";
+    } catch (e) { return ""; }
+  });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
@@ -55,7 +62,7 @@ export function AuthScreen() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { username: name }, emailRedirectTo: window.location.origin },
+          options: { data: invite ? { username: name, invite } : { username: name }, emailRedirectTo: window.location.origin },
         });
         if (error) throw error;
         // With email confirmation on, there is no session yet.
@@ -71,6 +78,7 @@ export function AuthScreen() {
 
   return (
     <Shell>
+      {invite && <div style={{ ...card, padding: "10px 14px", marginBottom: 12, borderColor: P.cyan + "66", color: P.cyan, fontSize: 13, textAlign: "center" }}>You've been invited to join a team. Create your account, or log in with a new account, to join.</div>}
       <form onSubmit={submit} style={{ ...card, padding: 22, display: "grid", gap: 14 }}>
         <div style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, letterSpacing: 0.5 }}>{title}</div>
 
@@ -139,6 +147,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
             <div style={{ color: P.dim, fontSize: 13 }}>{p.blurb}</div>
             <div style={{ fontSize: 14, color: P.txt, display: "grid", gap: 6, margin: "4px 0 8px" }}>
               <div>✓ {p.storesNote}</div>
+              <div>✓ {p.seats}</div>
               <div>✓ Pumpdown AI assistant</div>
               <div>✓ CSV imports from controllers</div>
               <div>✓ 7-day free trial</div>
