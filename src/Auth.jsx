@@ -80,7 +80,7 @@ export function AuthScreen() {
         {mode === "signup" && (
           <div>
             <label style={lbl}>Username</label>
-            <input style={inp} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. coldjosh" autoCapitalize="none" autoCorrect="off" autoComplete="username" required />
+            <input style={inp} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. johnny_appleseed" autoCapitalize="none" autoCorrect="off" autoComplete="username" required />
           </div>
         )}
         <div>

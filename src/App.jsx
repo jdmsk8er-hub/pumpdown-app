@@ -32,7 +32,13 @@ function genHistory(target,{ seed=1, turnDaysAgo=0, riseDays=3, peakDelta=0, fix
   return out;
 }
 
-const CONTROLLERS = ["Emerson E2 (CPC)","Emerson E3","Emerson Site Supervisor","Danfoss AK-SM 800","Danfoss AK-SM 350","Danfoss AK-SC 355","Hussmann / Other","Carel","Other / Not sure"];
+const OPT={ background:"#141029", color:"#ECE8FB" };
+const CONTROLLER_GROUPS = [
+  ["Danfoss", ["Danfoss AK-SM 800 / 800A","Danfoss AK-SM 850A","Danfoss AK-SM 880A","Danfoss AK-SM 720","Danfoss AK-SM 350","Danfoss AK2-SC 255","Danfoss AK-SC 255","Danfoss AK-SC 355"]],
+  ["Emerson", ["Emerson E2 (CPC)","Emerson E3","Emerson Site Supervisor"]],
+  ["Other", ["Carel","Other / Not sure"]],
+];
+const CONTROLLERS = CONTROLLER_GROUPS.flatMap(g=>g[1]);
 
 const RANGES = { Day:1, Week:7, Month:30 };
 const SUGGEST = ["What's my priority today?","What changed overnight?","Which cases are starting to drift?"];
@@ -130,7 +136,7 @@ function DotWave(){
 const Dot=({s})=><span style={{ width:8,height:8,borderRadius:"50%",background:sCol(s),boxShadow:`0 0 8px ${sCol(s)}`,display:"inline-block",flexShrink:0 }}/>;
 const card={ background:`linear-gradient(180deg, ${P.panel2}, ${P.panel})`, border:`1px solid ${P.line}`, borderRadius:R };
 const lbl={ display:"block", color:P.dim, fontSize:10, fontWeight:600, textTransform:"uppercase", letterSpacing:1.2, marginBottom:5, fontFamily:F };
-const inp={ width:"100%", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, color:P.txt, padding:"9px 11px", fontSize:13, boxSizing:"border-box", outline:"none", fontFamily:FB };
+const inp={ colorScheme:"dark", width:"100%", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, color:P.txt, padding:"9px 11px", fontSize:13, boxSizing:"border-box", outline:"none", fontFamily:FB };
 const seg=(on,tint=P.cyan)=>({ background:on?P.panel2:"transparent", border:`1px solid ${on?tint:P.line}`, color:on?tint:P.dim, borderRadius:RB, padding:"7px 13px", cursor:"pointer", fontFamily:F, fontWeight:600, fontSize:12.5, letterSpacing:.5 });
 const primary={ background:`linear-gradient(135deg, ${P.violet}, ${P.magenta})`, border:"none", color:"#fff", borderRadius:RB, padding:"9px 16px", cursor:"pointer", fontWeight:600, fontFamily:F, letterSpacing:.5, fontSize:13 };
 const ghost={ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"9px 14px", cursor:"pointer", fontWeight:600, fontFamily:F, letterSpacing:.5, fontSize:13 };
@@ -308,7 +314,7 @@ export default function App({ profile, onSignOut }){
         {editMode==="edit" && (
           <div style={{ borderTop:`1px solid ${P.line}`, marginTop:6, paddingTop:12, display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
             <div style={{ flex:"1 1 110px" }}><label style={lbl}>Category</label>
-              <select value={partForm.cat} onChange={e=>setPartForm(f=>({...f,cat:e.target.value}))} style={{ ...inp, appearance:"auto" }}>{PCATS.map(([k,label])=><option key={k} value={k} style={{color:"#000"}}>{label}</option>)}</select></div>
+              <select value={partForm.cat} onChange={e=>setPartForm(f=>({...f,cat:e.target.value}))} style={{ ...inp, appearance:"auto" }}>{PCATS.map(([k,label])=><option key={k} value={k} style={OPT}>{label}</option>)}</select></div>
             <div style={{ flex:"3 1 160px" }}><label style={lbl}>Part / spec</label><input value={partForm.spec} onChange={e=>setPartForm(f=>({...f,spec:e.target.value}))} placeholder="e.g. BX-48 V-belt" style={inp}/></div>
             <div style={{ flex:"1 1 60px" }}><label style={lbl}>Qty</label><input value={partForm.qty} onChange={e=>setPartForm(f=>({...f,qty:e.target.value}))} style={inp}/></div>
             <button onClick={()=>addPart(partForm.cat,partForm.spec,partForm.qty)} style={{ ...primary, height:38 }}>Add</button>
@@ -482,11 +488,11 @@ export default function App({ profile, onSignOut }){
       <div style={{ ...card, padding:18 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:14 }}>Add a location</div>
         <div style={{ display:"grid", gap:12 }}>
-          <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. King Soopers"/></div>
-          <div><label style={lbl}>Store # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#105"/></div>
-          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="Street, city"/></div>
+          <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
+          <div><label style={lbl}>Store # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
+          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown"/></div>
           <div><label style={lbl}>Controller / system manager</label>
-            <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLERS.map(c=><option key={c} value={c} style={{color:"#000"}}>{c}</option>)}</select></div>
+            <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
           <button onClick={submitLoc} disabled={locBusy} style={{ ...primary, padding:"12px 16px", opacity:locBusy?.6:1 }}>{locBusy?"Adding…":"Add location"}</button>
         </div>
@@ -768,7 +774,7 @@ export default function App({ profile, onSignOut }){
           <div style={{ marginBottom:14 }}>
             <label style={lbl}>This import is for</label>
             <select value={targetId||""} onChange={e=>{ setImpTarget(e.target.value); setImp(null); setAlarmRows(null); }} style={{ ...inp, appearance:"auto" }}>
-              {stores.map(x=><option key={x.id} value={x.id} style={{color:"#000"}}>{x.name} {x.number}{x.controller?` · ${x.controller}`:""}</option>)}
+              {stores.map(x=><option key={x.id} value={x.id} style={OPT}>{x.name} {x.number}{x.controller?` · ${x.controller}`:""}</option>)}
             </select>
           </div>
 
