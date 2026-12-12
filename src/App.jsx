@@ -1,4 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from "react";
+import { supabase } from "./supabase.js";
+import { loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase } from "./db.js";
+import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -29,66 +32,10 @@ function genHistory(target,{ seed=1, turnDaysAgo=0, riseDays=3, peakDelta=0, fix
   return out;
 }
 
-// ── demo data ──────────────────────────────────────────────────────────────────
-const TECHS_0 = [
-  { id:"jm", name:"Jesse Mosko", role:"Lead Refrigeration Tech", email:"jesse@coldchain.io", initials:"JM", tint:P.cyan },
-  { id:"dr", name:"Dana Reyes",  role:"Service Technician",      email:"dana@coldchain.io",  initials:"DR", tint:P.violet },
-  { id:"tb", name:"Tom Becker",  role:"Overnight Monitoring",    email:"tom@coldchain.io",   initials:"TB", tint:P.magenta },
-];
-const C = (id,name,sys,target,status,cur,opts,extra={}) => ({ id,name,sys,target,band:6,status,cur,opts,kind:"circuit",
-  model:"AK-CC55-018x", serial:"3915G-0"+id.replace(/\D/g,"").padStart(3,"0"), refrig:"R-448A", location:name, pmDate:"2026-04-10",
-  parts:{ fans:[{spec:"Evap fan 12in ECM",qty:2}] }, summary:"No open issues.", remark:"Stable.", photos:[], ...extra });
+const CONTROLLERS = ["Emerson E2 (CPC)","Emerson E3","Emerson Site Supervisor","Danfoss AK-SM 800","Danfoss AK-SM 350","Danfoss AK-SC 355","Hussmann / Other","Carel","Other / Not sure"];
 
-const STORES_0 = [
-  { id:89, number:"#0089", name:"Riverside", address:"123 Riverside Ave, Broomfield CO", phone:"(303) 555-0189", overnight:1,
-    racks:[
-      { id:"A", name:"Rack A · Low Temp", comps:[{n:1,on:true},{n:2,on:true},{n:3,on:true}], systems:["Frozen","Ice Cream"], suction:"16 psi", condenser:"90°",
-        cases:[ C("A01","Frozen Food","1",-5,"ok",-3,{seed:5}), C("A02","Ice Cream","2",-10,"ok",-8,{seed:9}) ] },
-      { id:"B", name:"Rack B · Med Temp", comps:[{n:1,on:true},{n:2,on:true},{n:3,on:false}], systems:["Dairy","Produce / Deli"], suction:"45 psi", condenser:"92°",
-        cases:[
-          C("B01","Dairy","1",34,"ok",35,{seed:3}),
-          C("B02","Produce Coffin","2",36,"ok",37,{seed:7,turnDaysAgo:15,riseDays:3,peakDelta:14,fixDaysAgo:12},{ color:P.magenta,
-            summary:"Ran poor due to evap fan — fan changed 6/4/26, good since.",
-            remark:"Temps climbed ~14°F over 3 days starting ~6/1 before the swap. Classic failing evap-fan signature.",
-            parts:{ fans:[{spec:"Evap fan 12in ECM",qty:2}], coils:[{spec:"Evap coil 6-row",qty:1}] },
-            photos:[{cap:"Iced coil",who:"JM",date:"6/1"},{cap:"Failed fan",who:"JM",date:"6/4"},{cap:"New fan in",who:"JM",date:"6/4"}] }),
-          C("B03","Deli Service","2",33,"ok",33,{seed:11}),
-          C("B12","Seafood SS","2",26,"crit",38,{seed:23,turnDaysAgo:2,riseDays:2,peakDelta:12,fixDaysAgo:0},{ color:P.crit,
-            summary:"Alarming since ~00:30 — climbing.", remark:"Rapid rise overnight while rack B comp 3 is down. Likely capacity loss on the med-temp rack — check comp 3 before chasing the case." }),
-        ] },
-    ],
-    rtus:[
-      { id:"RTU-1", kind:"rtu", name:"RTU-1 · Front Entrance", type:"Carrier 48TC", model:"48TCED12", serial:"4817C-221", location:"Roof NW", status:"ok", note:"", photos:[], pmDate:"2026-03-15",
-        parts:{ belts:[{spec:"BX-48 V-belt",qty:2}], filters:[{spec:"20x25x2 pleated",qty:4}], motors:[{spec:"Cond fan motor 1HP",qty:1}] } },
-      { id:"RTU-2", kind:"rtu", name:"RTU-2 · Bakery", type:"Trane Voyager", model:"YHC060", serial:"TRN-552", location:"Roof SE", status:"warn", note:"Belt squeal reported AM.", photos:[], pmDate:"2026-02-01",
-        parts:{ belts:[{spec:"AX-42 V-belt",qty:1}], filters:[{spec:"16x20x2 pleated",qty:6}] } },
-    ] },
-  { id:116, number:"#0116", name:"Oakridge", address:"44 Oakridge Rd, Westminster CO", phone:"(303) 555-0116", overnight:0,
-    racks:[ { id:"A", name:"Rack A · Med Temp", comps:[{n:1,on:true},{n:2,on:true}], systems:["Dairy","Produce"], suction:"44 psi", condenser:"89°",
-      cases:[ C("A01","Dairy","1",34,"ok",34,{seed:31}), C("A02","Produce","2",36,"ok",36,{seed:33}) ] } ],
-    rtus:[ { id:"RTU-1", kind:"rtu", name:"RTU-1 · Sales Floor", type:"Carrier 48TC", model:"48TCED08", serial:"4817C-330", location:"Roof", status:"ok", note:"", photos:[], pmDate:"2026-04-02", parts:{ belts:[{spec:"BX-42 V-belt",qty:1}], filters:[{spec:"20x20x2",qty:4}] } } ] },
-  { id:204, number:"#0204", name:"Pinewood", address:"9 Pinewood Blvd, Erie CO", phone:"(720) 555-0204", overnight:0,
-    racks:[ { id:"A", name:"Rack A · Med Temp", comps:[{n:1,on:true},{n:2,on:true}], systems:["Meat","Deli"], suction:"46 psi", condenser:"91°",
-      cases:[ C("A01","Meat Case","1",30,"warn",36,{seed:41,turnDaysAgo:5,riseDays:4,peakDelta:7,fixDaysAgo:0},{ summary:"Drifting up — watch.", remark:"Slow climb over 4 days; possible early door-gasket or coil-ice. Not alarming yet." }) ] } ],
-    rtus:[] },
-];
-const ALARMS_0 = [
-  { id:1, storeId:89,  rackId:"B", caseId:"B12", store:"Riverside", text:"B12 Seafood SS — high temp, 12° over setpoint.", time:"00:34", sev:"crit", state:"active",  ack:false },
-  { id:2, storeId:204, rackId:"A", caseId:"A01", store:"Pinewood",  text:"A01 Meat Case — trending above target.",       time:"03:10", sev:"warn", state:"active",  ack:false },
-  { id:3, storeId:89,  rackId:"A", caseId:"A02", store:"Riverside", text:"A02 Ice Cream — high temp during defrost.",     time:"02:05", sev:"ok",   state:"cleared", ack:false },
-  { id:4, storeId:116, rackId:"A", caseId:"A02", store:"Oakridge",  text:"A02 Produce — brief high temp, recovered.",     time:"23:48", sev:"ok",   state:"cleared", ack:true  },
-];
-const MSGS_0 = [
-  { id:1, who:"Dana R.", storeId:89,  text:"On-call: acknowledged B12 at Riverside, comp 3 looks down on rack B. Someone grab it AM.", time:"02:14", ack:false },
-  { id:2, who:"Tom B.",  storeId:116, text:"Swapped contactor on Oakridge RTU-1, back online. Old part's in the rack room.", time:"03:40", ack:false },
-];
-const TRUCK_0 = [
-  { id:1, part:"20x25x2 pleated filter", qty:12 }, { id:2, part:"BX-48 V-belt", qty:3 },
-  { id:3, part:"Evap fan 12in ECM", qty:2 }, { id:4, part:"Contactor 40A 2-pole", qty:4 },
-  { id:5, part:"R-448A (25 lb)", qty:1 },
-];
 const RANGES = { Day:1, Week:7, Month:30 };
-const SUGGEST = ["Why might compressor 3 be down?","Set my target superheat — med-temp R-448A coffin","I changed RTU-1 and RTU-2 belts — pull them from inventory and update the PM dates","What's my priority today?"];
+const SUGGEST = ["What's my priority today?","What changed overnight?","Which cases are starting to drift?"];
 
 // ── The assistant's brain: reads live state, answers in plain English, can deep-link ─────────
 function brain(qRaw, stores, alarms, msgs){
@@ -130,7 +77,7 @@ function snapshot(stores, alarms, msgs, truck, node){
   const lines = stores.map(s=>{
     const racks = (s.racks||[]).map(r=>{
       const comps = r.comps.map(c=>`C${c.n} ${c.on?"running":"DOWN"}`).join(", ");
-      const cases = r.cases.map(c=>`${c.id} ${c.name} ${c.cur}°/${c.target}° ${c.status} (${c.refrig}; PM ${c.pmDate})${c.remark&&c.status!=="ok"?` [${c.remark}]`:""}`).join("; ");
+      const cases = r.cases.map(c=>`${c.id} ${c.name} ${c.cur}°/${c.target}° ${c.status} (${c.refrig}; PM ${c.pmDate})${c.remark&&c.status!=="ok"&&!c.remark.startsWith("No analysis")?` [${c.remark}]`:""}${c.defrost==="On"?" (in defrost)":""}`).join("; ");
       return `  Rack ${r.id} (${r.name}; controls ${r.systems.join(" & ")}; compressors: ${comps}; suction ${r.suction}, condenser ${r.condenser}) → ${cases}`;
     }).join("\n");
     const rtus = (s.rtus||[]).map(u=>{ const belts=(u.parts?.belts||[]).map(b=>`${b.qty}× ${b.spec}`).join(", "); return `${u.id} ${u.type} ${u.status} (PM ${u.pmDate}; ${belts?`belts: ${belts}`:"no belts"})${u.note?` — ${u.note}`:""}`; }).join("; ");
@@ -146,25 +93,11 @@ const TOOLS = [
   { name:"set_pm_date", description:"Set or update the preventive-maintenance (PM) date on a unit — an RTU or a refrigeration case. Defaults to today if no date is given.", input_schema:{ type:"object", properties:{ unit:{ type:"string", description:"Unit id or name, e.g. 'RTU-1' or 'A4'." }, store:{ type:"string", description:"Store name or number, optional, to disambiguate." }, date:{ type:"string", description:"ISO date YYYY-MM-DD, optional (defaults to today)." } }, required:["unit"] } },
 ];
 
-// parse a pasted controller report / CSV into cases (forgiving: name, temp, target)
-function parseImport(text){
-  const lines=(text||"").split(/\r?\n/).map(l=>l.trim()).filter(Boolean); const out=[];
-  lines.forEach((ln,i)=>{
-    const p=ln.split(/[,\t;]+/).map(x=>x.trim());
-    if(i===0 && /(name|case|circuit|temp|set)/i.test(ln) && isNaN(parseFloat(p[1]))) return; // header
-    const name=p[0]; const cur=parseFloat(p[1]); const target=parseFloat(p[2]);
-    if(!name || isNaN(cur)) return;
-    const idm=name.match(/^[A-Za-z]\d+[A-Za-z]?/); const id=idm?idm[0]:`C${out.length+1}`;
-    out.push({ id, name:name.replace(/^[A-Za-z]\d+[A-Za-z]?\s*/,"")||name, cur, target:isNaN(target)?cur:target });
-  });
-  return out;
-}
 const SAMPLE_CSV = `Case,Temp,Target
-A01 Dairy,34,34
-A02 Produce,41,36
-A03 Meat Case,29,30
-B01 Frozen Food,-2,-5
-B02 Ice Cream,-9,-10`;
+B06a Dairy,34,34
+B06b Produce,41,36
+B07a Frozen Food,-2,-5
+B07b Ice Cream,-9,-10`;
 
 // ── interactive dot-wave background ────────────────────────────────────────────────
 function DotWave(){
@@ -207,11 +140,11 @@ const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"
 
 export default function App({ profile, onSignOut }){
   const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.job_title||"Refrigeration Technician", initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title]);
-  const [techs,setTechs]=useState(TECHS_0);
-  const [stores,setStores]=useState(STORES_0);
-  const [alarms,setAlarms]=useState(ALARMS_0);
-  const [msgs,setMsgs]=useState(MSGS_0);
-  const [truck,setTruck]=useState(TRUCK_0);
+  const [techs,setTechs]=useState([]);
+  const [stores,setStores]=useState([]);
+  const [alarms,setAlarms]=useState([]);
+  const [msgs,setMsgs]=useState([]);
+  const [truck,setTruck]=useState([]);
 
   const [stack,setStack]=useState([{screen:"home"}]);
   const [drawer,setDrawer]=useState(false);
@@ -230,6 +163,10 @@ export default function App({ profile, onSignOut }){
   const [newTech,setNewTech]=useState({name:"",role:"",email:""});
   const [newStore,setNewStore]=useState({number:"",name:"",address:"",phone:""});
   const [newPart,setNewPart]=useState({part:"",qty:"1"});
+  const [loading,setLoading]=useState(true); const [loadErr,setLoadErr]=useState("");
+  const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
+  const [confirmDel,setConfirmDel]=useState(false);
+  const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({});
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
@@ -242,11 +179,11 @@ export default function App({ profile, onSignOut }){
   const aRack  = aStore?.racks.find(r=>r.id===node.rackId);
   const aCase  = aRack?.cases.find(c=>c.id===node.caseId);
   const aRtu   = aStore?.rtus?.find(u=>u.id===node.rtuId);
-  const unread = alarms.filter(a=>!a.ack).length + msgs.filter(m=>!m.ack).length;
+  const unread = alarms.filter(a=>!a.ack&&a.state==="active").length + msgs.filter(m=>!m.ack).length;
 
-  useEffect(()=>{ setUnitTab("overview"); setEditMode("view"); },[node.screen,node.caseId,node.rtuId]);
+  useEffect(()=>{ setUnitTab("overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
 
-  const historyFor = c => (c.history && c.history.length) ? c.history : genHistory(c.target, c.opts);
+  const historyFor = c => c.history||[];
   const caseData = useMemo(()=>{
     if(node.screen!=="case"||!aCase) return [];
     const cutoff=Date.now()-RANGES[range]*DAY;
@@ -298,6 +235,36 @@ export default function App({ profile, onSignOut }){
   };
   const askCase=id=>{ setAiOpen(true); send(`what's wrong with ${id}`); };
   const mic=()=>{ try{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return; const r=new SR(); r.lang="en-US"; r.interimResults=false; r.onresult=e=>setChatIn(e.results[0][0].transcript); r.start(); }catch(e){} };
+
+  const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setAlarms(await loadAlarms(st)); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your stores."); } setLoading(false); };
+  useEffect(()=>{ reload(); },[profile?.id]);
+  const submitLoc=async()=>{
+    if(!newLoc.name.trim()){ setLocErr("Give the location a name."); return; }
+    setLocErr(""); setLocBusy(true);
+    try{ const row=await addStore(newLoc); await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
+    catch(e){ setLocErr(e.message||"Couldn't add that location."); }
+    setLocBusy(false);
+  };
+  const removeStore=async(id)=>{ try{ await deleteStore(id); setConfirmDel(false); await reload(); goHome(); }catch(e){ setConfirmDel(false); alert(e.message||"Couldn't delete."); } };
+  const acknowledge=async()=>{ const {error}=await supabase.from("profiles").update({data_ack_at:new Date().toISOString()}).eq("id",profile.id); if(error){ setImpMsg(error.message); return; } setAcked(true); };
+  const onFile=async f=>{
+    if(!f) return; setImpMsg(""); setImp(null); setImpInfo({}); setImpBusy(true);
+    try{
+      const stamp=fileStamp(f.name)||new Date();
+      if(/\.pdf$/i.test(f.name)){
+        const { rows, racks }=parseDanfossReport(await extractPdfText(f));
+        if(!rows.length) setImpMsg("Couldn't find case readings in that PDF. Controller reports work today; graph-image PDFs come with the AI update."); 
+        setImp(rows); setImpInfo({ racks, recordedAt:stamp, file:f.name });
+      } else { const t=await f.text(); setImpText(t); setImp(parseCsv(t)); setImpInfo({ recordedAt:stamp, file:f.name }); }
+    }catch(e){ setImpMsg("Couldn't read that file: "+(e.message||"unknown error")); }
+    setImpBusy(false);
+  };
+  const onAlarmFile=async f=>{
+    if(!f) return; setImpMsg(""); setAlarmRows(null);
+    try{ const rows=parseAlarmCsv(await f.text()); setAlarmRows(rows); if(!rows.length) setImpMsg("Couldn't find alarms in that file. It needs a header row with a description column."); }
+    catch(e){ setImpMsg("Couldn't read that file."); }
+  };
+  if(loading) return <div style={{ minHeight:"100vh", background:P.bg0, color:P.dim, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, letterSpacing:2 }}>LOADING YOUR STORES…</div>;
 
 
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
@@ -382,12 +349,14 @@ export default function App({ profile, onSignOut }){
         <div style={{ ...card, borderColor:P.lineLt, padding:"15px 16px", marginBottom:16, boxShadow:`0 0 0 1px ${P.violet}22, 0 18px 50px -30px ${P.magenta}` }}>
           <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:10 }}>
             <AiMark size={30}/><div style={{ fontFamily:F, fontWeight:600, letterSpacing:1.5, fontSize:12, color:P.pink }}>PUMPDOWN · BRIEFING</div>
-            <div style={{ flex:1 }}/><span style={{ fontSize:11, color:P.pewter, fontFamily:FM }}>prepared {String(hr).padStart(2,"0")}:05</span>
+            <div style={{ flex:1 }}/><span style={{ fontSize:11, color:P.pewter, fontFamily:FM }}>{new Date().toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"})}</span>
           </div>
           <div style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:6 }}>Good {part}, {user.name.split(" ")[0]}.</div>
           <div style={{ fontSize:13.5, color:P.txt, lineHeight:1.55 }}>
-            {bad.length
-              ? <>{storesHit} of your {stores.length} stores need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {top.c.remark}</>
+            {stores.length===0
+              ? <>Welcome to Pumpdown. Add your first location and import a report from its controller. I'll start watching your cases and tell you what needs attention.</>
+              : bad.length
+              ? <>{storesHit} of your {stores.length} stores need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {top.c.cur}° vs {top.c.target}° setpoint.</>
               : <>All quiet — every case across your {stores.length} stores is in range. I'll ping you the moment that changes.</>}
           </div>
           {bad.length>0 && <div style={{ marginTop:12 }}>
@@ -401,14 +370,23 @@ export default function App({ profile, onSignOut }){
               </div>
             ))}
           </div>}
-          <div style={{ marginTop:10, fontSize:12, color:P.dim, lineHeight:1.5 }}><span style={{ color:P.cyan }}>Watching:</span> B02 produce fan was replaced 6/4 — trend's normal since; I'll flag it if it slips again.</div>
           <div style={{ display:"flex", gap:8, marginTop:13, flexWrap:"wrap" }}>
+            {stores.length===0 && <button onClick={()=>go({screen:"addloc"})} style={primary}>+ Add location</button>}
             {bad.length>0 && <button onClick={()=>go({screen:"case",storeId:top.s.id,rackId:top.r.id,caseId:top.c.id})} style={primary}>Open {top.c.id}</button>}
             <button onClick={()=>{ setAiOpen(true); }} style={ghost}>Ask Pumpdown</button>
           </div>
         </div>
 
-        <div style={head}>YOUR STORES · {stores.length}</div>
+        {loadErr && <div style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{loadErr}</div>}
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+          <div style={head}>YOUR STORES · {stores.length}</div>
+          {stores.length>0 && <button onClick={()=>go({screen:"addloc"})} style={{ ...primary, padding:"6px 13px", marginBottom:8 }}>+ Add location</button>}
+        </div>
+        {stores.length===0 && <div style={{ ...card, padding:"30px 18px", textAlign:"center" }}>
+          <div style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost, marginBottom:6 }}>No locations yet</div>
+          <div style={{ fontSize:13, color:P.dim, marginBottom:16 }}>Add a store you maintain, or one you're covering for someone else.</div>
+          <button onClick={()=>go({screen:"addloc"})} style={primary}>+ Add location</button>
+        </div>}
         <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(250px,1fr))", gap:12 }}>
           {sorted.map(s=>{ const f=flags(s); const pc=f.crit?P.crit:f.warn?P.amber:s.overnight?P.violet:P.green;
             return (
@@ -421,7 +399,7 @@ export default function App({ profile, onSignOut }){
                 <div style={{ display:"flex", gap:10, marginTop:12, fontSize:12, color:P.dim, alignItems:"center" }}>
                   <Dot s={f.crit?"crit":f.warn?"warn":"ok"}/>
                   <span>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"all nominal"}</span>
-                  <div style={{ flex:1 }}/><span>{s.racks.length} rack(s) · {(s.rtus||[]).length} RTU</span>
+                  <div style={{ flex:1 }}/><span>{s.racks.length} system(s)</span>
                 </div>
               </div>
             ); })}
@@ -437,6 +415,8 @@ export default function App({ profile, onSignOut }){
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:.5, color:P.frost }}>{aStore.name} <span style={{ color:P.dim, fontSize:14 }}>{aStore.number}</span></div>
         <div style={{ fontSize:12.5, color:P.dim, marginTop:4 }}>{aStore.address}</div>
         {aStore.phone && <div style={{ fontSize:12.5, color:P.cyan, marginTop:2 }}>{aStore.phone}</div>}
+        {aStore.controller && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>Controller: <span style={{ color:P.frost }}>{aStore.controller}</span></div>}
+        <div style={{ display:"flex", gap:8, marginTop:12 }}><button onClick={()=>{ setImpTarget(aStore.id); setImp(null); setImpText(""); setImpMsg(""); go({screen:"connect"}); }} style={primary}>Import data</button></div>
       </div>
       {flagCases(aStore).length>0 && (
         <div style={{ background:P.crit+"12", border:`1px solid ${P.crit}55`, borderRadius:R, padding:"12px 15px", marginBottom:14 }}>
@@ -450,18 +430,25 @@ export default function App({ profile, onSignOut }){
           ))}
         </div>
       )}
-      <div style={head}>RACKS</div>
+      {aStore.racks.length===0 && <div style={{ ...card, padding:"24px 18px", textAlign:"center", marginBottom:14 }}>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:16, color:P.frost, marginBottom:6 }}>No data yet</div>
+        <div style={{ fontSize:13, color:P.dim }}>Import a CSV report from the controller and Pumpdown builds the systems and cases for this store.</div>
+      </div>}
+      {(()=>{ const cut=Date.now()-30*DAY; const cnt={}; alarms.filter(a=>a.storeId===aStore.id&&a.at>=cut&&a.caseId).forEach(a=>{ cnt[a.caseId]=(cnt[a.caseId]||0)+1; });
+        const rep=Object.entries(cnt).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1]).slice(0,5);
+        return rep.length>0 && <div style={{ ...card, padding:"12px 15px", marginBottom:14 }}><div style={{ fontFamily:F, fontWeight:600, fontSize:12, letterSpacing:1.2, color:P.amber, marginBottom:8 }}>REPEAT ALARMS · LAST 30 DAYS</div>{rep.map(([id,n])=><div key={id} style={{ display:"flex", justifyContent:"space-between", fontSize:13, color:P.frost, padding:"3px 0" }}><span>{id}</span><span style={{ fontFamily:FM, color:P.amber }}>×{n}</span></div>)}</div>; })()}
+      {aStore.racks.length>0 && <div style={head}>RACKS</div>}
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:12 }}>
         {aStore.racks.map(r=>{ const down=r.comps.filter(c=>!c.on); const bad=r.cases.some(c=>c.status==="crit");
           return (
             <div key={r.id} onClick={()=>go({screen:"rack",storeId:aStore.id,rackId:r.id})} className="glow" style={{ ...card, borderLeft:`4px solid ${down.length||bad?P.crit:P.green}`, padding:14, cursor:"pointer" }}>
               <div style={{ fontFamily:F, fontWeight:600, fontSize:16, color:P.frost, letterSpacing:.5 }}>{r.name}</div>
-              <div style={{ fontSize:12, color:P.dim, marginTop:3 }}>Controls: {r.systems.join(" · ")}</div>
+              <div style={{ fontSize:12, color:P.dim, marginTop:3 }}>{new Set(r.cases.map(c=>c.sys)).size} system(s) · {r.cases.length} case{r.cases.length===1?"":"s"}</div>
               <div style={{ display:"flex", gap:6, marginTop:10, flexWrap:"wrap" }}>
                 {r.comps.map(cp=><span key={cp.n} style={{ fontFamily:FM, fontSize:11, fontWeight:700, padding:"2px 9px", borderRadius:RB, background:(cp.on?P.green:P.crit)+"1A", border:`1px solid ${(cp.on?P.green:P.crit)}66`, color:cp.on?P.green:P.crit }}>C{cp.n} {cp.on?"on":"DOWN"}</span>)}
               </div>
               <div style={{ display:"flex", gap:12, marginTop:10, fontSize:12, color:P.dim, fontFamily:FM }}>
-                <span>Suct {r.suction}</span><span>Cond {r.condenser}</span><div style={{ flex:1 }}/><span>{r.cases.length} cases</span>
+                {r.suction&&r.suction!=="—"&&<span>Suct {r.suction}</span>}{r.condenser&&r.condenser!=="—"&&<span>Cond {r.condenser}</span>}
               </div>
             </div>
           ); })}
@@ -478,6 +465,32 @@ export default function App({ profile, onSignOut }){
           ))}
         </div>
       </>}
+      <div style={{ marginTop:30, textAlign:"center" }}>
+        {!confirmDel
+          ? <button onClick={()=>setConfirmDel(true)} style={{ ...ghost, color:P.crit }}>Delete this location</button>
+          : <div style={{ ...card, padding:15, borderColor:P.crit+"66" }}>
+              <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? This can't be undone.</div>
+              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:P.crit }}>Yes, delete</button></div>
+            </div>}
+      </div>
+    </Wrap>
+  );
+
+  const AddLoc = () => (
+    <Wrap>
+      <Crumb path={["Add location"]} onBack={back}/>
+      <div style={{ ...card, padding:18 }}>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:14 }}>Add a location</div>
+        <div style={{ display:"grid", gap:12 }}>
+          <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. King Soopers"/></div>
+          <div><label style={lbl}>Store # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#105"/></div>
+          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="Street, city"/></div>
+          <div><label style={lbl}>Controller / system manager</label>
+            <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLERS.map(c=><option key={c} value={c} style={{color:"#000"}}>{c}</option>)}</select></div>
+          {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
+          <button onClick={submitLoc} disabled={locBusy} style={{ ...primary, padding:"12px 16px", opacity:locBusy?.6:1 }}>{locBusy?"Adding…":"Add location"}</button>
+        </div>
+      </div>
     </Wrap>
   );
 
@@ -486,7 +499,7 @@ export default function App({ profile, onSignOut }){
       <Crumb path={[aStore.name, aRack.name]} onBack={back}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:19, color:P.frost, letterSpacing:.5 }}>{aRack.name}</div>
-        <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>Controls {aRack.systems.join(" · ")}</div>
+        {aRack.systems.length>0 && <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>Controls {aRack.systems.join(" · ")}</div>}
         <div style={{ display:"flex", gap:8, marginTop:12, flexWrap:"wrap" }}>
           {aRack.comps.map(cp=>(
             <div key={cp.n} style={{ flex:"1 1 90px", background:"#0A0818", border:`1px solid ${(cp.on?P.green:P.crit)}55`, borderRadius:RB, padding:"10px 12px", textAlign:"center" }}>
@@ -497,15 +510,19 @@ export default function App({ profile, onSignOut }){
         </div>
         {aRack.comps.some(c=>!c.on) && <div style={{ marginTop:10, fontSize:12.5, color:P.amber }}>Compressor {aRack.comps.filter(c=>!c.on).map(c=>c.n).join(", ")} down — combined capacity reduced on {aRack.systems.join(" / ")}.</div>}
       </div>
-      <div style={head}>CASES ON THIS RACK</div>
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))", gap:11 }}>
-        {aRack.cases.map(c=>(
-          <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
-            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{c.id} {c.name}</span><Dot s={c.status}/></div>
-            <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginTop:8 }}><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>target {c.target}°</span></div>
-          </div>
-        ))}
-      </div>
+      {(()=>{ const bySys={}; aRack.cases.forEach(c=>{ (bySys[c.sys] ||= []).push(c); });
+        return Object.keys(bySys).sort().map(sysKey=>(
+          <div key={sysKey}>
+            <div style={head}>SYSTEM {sysKey}</div>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))", gap:11, marginBottom:6 }}>
+              {bySys[sysKey].map(c=>(
+                <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{c.id} {c.name}</span><Dot s={c.status}/></div>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginTop:8 }}><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>target {c.target}°{c.defrost==="On"?" · defrost":""}</span></div>
+                </div>
+              ))}
+            </div>
+          </div>)); })()}
     </Wrap>
   );
 
@@ -513,10 +530,10 @@ export default function App({ profile, onSignOut }){
     const mates=aRack.cases.filter(c=>c.id!==aCase.id);
     return (
       <Wrap>
-        <Crumb path={[aStore.name, `Rack ${aRack.id}`, `${aCase.id} ${aCase.name}`]} onBack={back}/>
+        <Crumb path={[aStore.name, `Rack ${aRack.id}`, `System ${aCase.sys}`, `${aCase.id}`]} onBack={back}/>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", flexWrap:"wrap", gap:14, marginBottom:14 }}>
           <div><div style={{ fontFamily:F, fontWeight:600, fontSize:23, letterSpacing:1, color:P.frost }}>{aCase.id} · {aCase.name}</div>
-            <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · System {aCase.sys} · {aCase.model}</div></div>
+            <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · Rack {aRack.id} · System {aCase.sys}{aCase.model?` · ${aCase.model}`:""}</div></div>
           <div style={{ display:"flex", gap:18, alignItems:"flex-end" }}>
             <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:36, fontWeight:700, color:sCol(aCase.status), lineHeight:1, letterSpacing:-1, textShadow:`0 0 18px ${sCol(aCase.status)}66` }}>{aCase.cur}°</div>
               <div style={{ fontSize:11, color:sCol(aCase.status), fontFamily:F, fontWeight:700, letterSpacing:1, marginTop:4 }}>{aCase.status.toUpperCase()}</div></div>
@@ -554,8 +571,17 @@ export default function App({ profile, onSignOut }){
             <div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:3 }}>CASE SUMMARY</div>
             <div style={{ fontSize:13.5, color:P.frost, lineHeight:1.5 }}>{aCase.summary}</div>
           </div>
-          <div style={{ ...card, padding:15 }}>{chipsGrid([["Model",aCase.model],["Serial",aCase.serial],["Target",`${aCase.target}°F`],["Refrigerant",aCase.refrig],["Last PM",aCase.pmDate],["Rack / System",`${aRack.id} · Sys ${aCase.sys}`]])}
-            {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>setEditMode("view")} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={()=>setEditMode("view")} style={{ ...primary, flex:2 }}>Save</button></div>}
+          <div style={{ ...card, padding:15 }}>
+            {(()=>{ const ev=(k,v)=>editVals[k]!==undefined?editVals[k]:(v&&v!=="—"?v:"");
+              const ro=(k,v)=><div key={k} style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, padding:"8px 11px" }}><div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1, textTransform:"uppercase" }}>{k}</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{v||"—"}</div></div>;
+              const ed=(k,key,v,ph)=>editMode==="edit"
+                ? <div key={k}><label style={lbl}>{k}</label><input value={ev(key,v)} placeholder={ph||"optional"} onChange={e=>setEditVals(x=>({...x,[key]:e.target.value}))} style={inp}/></div>
+                : ro(k,v);
+              return <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:9 }}>
+                {ed("Case model","model",aCase.model,"e.g. Hussmann D5X")}{ed("Serial","serial",aCase.serial)}{ed("Refrigerant","refrig",aCase.refrig,"e.g. R-448A")}{ed("Last PM","pmDate",aCase.pmDate,"YYYY-MM-DD")}
+                {ro("Setpoint",`${aCase.target}°F`)}{ro("Controller model",aCase.ctrlModel)}{ro("Rack / System",`${aRack.id} · ${aCase.sys}`)}{ro("Defrost (last report)",aCase.defrost)}
+              </div>; })()}
+            {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>{ setEditVals({}); setEditMode("view"); }} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ try{ await updateCase(aCase.dbId,{ model:editVals.model??aCase.model, serial:editVals.serial??aCase.serial, refrig:editVals.refrig??aCase.refrig, pmDate:editVals.pmDate??(aCase.pmDate==="—"?"":aCase.pmDate) }); await reload(); setEditVals({}); setEditMode("view"); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>}
           </div>
         </>}
         {unitTab==="parts" && <div style={{ ...card, padding:15 }}>{partsBlock(aCase)}</div>}
@@ -587,7 +613,7 @@ export default function App({ profile, onSignOut }){
   const Notifications = () => {
     const isA=notifTab==="alarms"; const src=isA?alarms:msgs;
     const acked=src.filter(n=>n.ack), list=ackView?acked:src.filter(n=>!n.ack);
-    const ackOne=id=>isA?setAlarms(a=>a.map(x=>x.id===id?{...x,ack:true}:x)):setMsgs(m=>m.map(x=>x.id===id?{...x,ack:true}:x));
+    const ackOne=id=>{ if(isA){ ackAlarm(id); setAlarms(a=>a.map(x=>x.id===id?{...x,ack:true}:x)); } else setMsgs(m=>m.map(x=>x.id===id?{...x,ack:true}:x)); };
     const openTarget=n=>{ if(isA){ go({screen:"case",storeId:n.storeId,rackId:n.rackId,caseId:n.caseId}); } else if(n.storeId){ go({screen:"store",storeId:n.storeId}); } };
     return (
       <Wrap>
@@ -687,76 +713,108 @@ export default function App({ profile, onSignOut }){
   );
 
   const Connect = () => {
-    const cases=imp||[]; const BR=["Danfoss","Emerson / Copeland","RDM","Carel","Other"];
-    const targetId = impTarget || (stores[0]?.id ?? "new");
-    const make=()=>{
-      const now=Date.now();
-      if(targetId==="new"){
-        const built=cases.map((c,i)=>{ const st=c.cur>c.target+6?"crit":c.cur>c.target+2?"warn":"ok"; return C(c.id||`C${i+1}`,c.name||"Case",("1"),c.target,st,c.cur,{seed:100+i},{ history:[{t:now,temp:c.cur}] }); });
-        const ns={ id:now, number:"#NEW", name:"Imported Store", address:"", phone:"", overnight:0, racks:[{ id:"A", name:"Rack A · Imported", comps:[{n:1,on:true},{n:2,on:true}], systems:["Imported"], suction:"—", condenser:"—", cases:built }], rtus:[] };
-        setStores(p=>[...p,ns]); setImp(null); setImpText(""); go({screen:"store",storeId:ns.id}); return;
-      }
-      setStores(prev=>prev.map(s=>{
-        if(s.id!==targetId) return s;
-        const racks=s.racks.map(r=>({...r})); let importRack=racks.find(r=>r.id==="IMP");
-        cases.forEach((c,i)=>{
-          const st=c.cur>c.target+6?"crit":c.cur>c.target+2?"warn":"ok";
-          let hit=null; racks.forEach(r=>{ const idx=r.cases.findIndex(x=>x.id===c.id); if(idx>-1) hit={r,idx}; });
-          if(hit){ const old=hit.r.cases[hit.idx]; const hist=[...(old.history||[]), {t:now, temp:c.cur}];
-            hit.r.cases=hit.r.cases.map((x,j)=>j!==hit.idx?x:{...old, cur:c.cur, target:c.target, status:st, history:hist}); }
-          else{ if(!importRack){ importRack={ id:"IMP", name:"Rack IMP · Imported", comps:[{n:1,on:true}], systems:["Imported"], suction:"—", condenser:"—", cases:[] }; racks.push(importRack); }
-            importRack.cases=[...importRack.cases, C(c.id||`C${i+1}`,c.name||"Case","1",c.target,st,c.cur,{seed:200+i},{ history:[{t:now,temp:c.cur}] })]; }
-        });
-        return {...s, racks};
-      }));
-      setImp(null); setImpText(""); go({screen:"store",storeId:targetId});
+    const rows=imp||[];
+    const targetId = (impTarget && stores.find(x=>x.id===impTarget)) ? impTarget : (stores[0]?.id ?? null);
+    const byRack = rows.reduce((m,r)=>{ ((m[r.group] ||= {})[r.sys] ||= []).push(r); return m; },{});
+    const flagged = rows.filter(r=>r.defrost!=="On" && (r.alarm || r.cur>r.target+2)).sort((a,b)=>(b.cur-b.target)-(a.cur-a.target));
+    const save=async()=>{
+      setImpBusy(true); setImpMsg("");
+      try{ await importReadings(targetId, rows, { racks:impInfo.racks, recordedAt:impInfo.recordedAt }); await reload(); setImp(null); setImpText(""); setImpInfo({}); setStack([{screen:"home"},{screen:"store",storeId:targetId}]); }
+      catch(e){ setImpMsg(e.message||"Import failed."); }
+      setImpBusy(false);
     };
+    const saveAlarms=async()=>{
+      setImpBusy(true); setImpMsg("");
+      try{ await importAlarms(targetId, alarmRows); await reload(); setAlarmRows(null); setStack([{screen:"home"},{screen:"store",storeId:targetId}]); }
+      catch(e){ setImpMsg(e.message||"Import failed."); }
+      setImpBusy(false);
+    };
+    const zone=(title,sub,soon,children)=>(
+      <div style={{ ...card, padding:15, marginBottom:14, opacity:soon?.65:1 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}>
+          {soon?<span style={badge(P.pewter)}>COMING SOON</span>:<span style={badge(P.green)}>WORKS NOW</span>}
+          <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost, letterSpacing:.5 }}>{title}</div>
+        </div>
+        <div style={{ fontSize:12.5, color:P.dim, marginBottom:soon?0:10 }}>{sub}</div>
+        {children}
+      </div>);
+    const picker=(label,accept,onPick)=>(
+      <label style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${P.lineLt}` }}>
+        {label}<input type="file" accept={accept} onChange={e=>{ onPick(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+      </label>);
+    if(stores.length===0) return (
+      <Wrap>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:10 }}>Import data</div>
+        <div style={{ ...card, padding:"26px 18px", textAlign:"center" }}>
+          <div style={{ fontSize:13.5, color:P.dim, marginBottom:14 }}>Add a location first, then import its controller reports here.</div>
+          <button onClick={()=>go({screen:"addloc"})} style={primary}>+ Add location</button>
+        </div>
+      </Wrap>);
     return (
       <Wrap>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Connect data</div>
-        <div style={{ fontSize:12.5, color:P.dim, marginBottom:16 }}>Pick how a store reports. Import works right now; cloud and gateway stream live in the full product. Every path ends up feeding the same screens and the assistant.</div>
-        <div style={{ ...card, padding:15, marginBottom:14 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}><span style={badge(P.green)}>WORKS NOW</span><div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost, letterSpacing:.5 }}>Import a report</div></div>
-          <div style={{ fontSize:12.5, color:P.dim, marginBottom:10 }}>Export a CSV/report from the controller and paste it — one case per line: name, temp, target. Do this on the same schedule each time (e.g. every Monday) and Pumpdown builds a real trend line from your own checkups.</div>
-          <div style={{ marginBottom:10 }}>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Import data</div>
+        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Drop in reports from the controller or system manager. Import on a regular schedule and Pumpdown builds a real trend for every case.</div>
+        {!acked ? (
+          <div style={{ ...card, padding:16, borderColor:P.amber+"66" }}>
+            <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.amber, marginBottom:8, letterSpacing:.5 }}>BEFORE YOU IMPORT</div>
+            <label style={{ display:"flex", gap:10, alignItems:"flex-start", fontSize:13.5, color:P.txt, lineHeight:1.5, cursor:"pointer" }}>
+              <input type="checkbox" checked={ackBox} onChange={e=>setAckBox(e.target.checked)} style={{ marginTop:3, width:18, height:18, flexShrink:0 }}/>
+              <span>I confirm my employer or the site owner has authorized me to use this controller and system data in Pumpdown. I'm responsible for the files I upload.</span>
+            </label>
+            {impMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{impMsg}</div>}
+            <button disabled={!ackBox} onClick={acknowledge} style={{ ...primary, marginTop:14, opacity:ackBox?1:.45 }}>Continue</button>
+          </div>
+        ) : (<>
+          <div style={{ marginBottom:14 }}>
             <label style={lbl}>This import is for</label>
-            <select value={targetId} onChange={e=>setImpTarget(e.target.value==="new"?"new":Number(e.target.value))} style={{ ...inp, appearance:"auto" }}>
-              {stores.map(s=><option key={s.id} value={s.id} style={{color:"#000"}}>{s.name} {s.number}</option>)}
-              <option value="new" style={{color:"#000"}}>+ Create a new store</option>
+            <select value={targetId||""} onChange={e=>{ setImpTarget(e.target.value); setImp(null); setAlarmRows(null); }} style={{ ...inp, appearance:"auto" }}>
+              {stores.map(x=><option key={x.id} value={x.id} style={{color:"#000"}}>{x.name} {x.number}{x.controller?` · ${x.controller}`:""}</option>)}
             </select>
           </div>
-          <textarea value={impText} onChange={e=>setImpText(e.target.value)} placeholder={"Case,Temp,Target\nA01 Dairy,34,34"} style={{ ...inp, height:94, fontFamily:FM, resize:"vertical" }}/>
-          <div style={{ display:"flex", gap:8, marginTop:9, flexWrap:"wrap", alignItems:"center" }}>
-            <button onClick={()=>setImpText(SAMPLE_CSV)} style={ghost}>Load sample</button>
-            <button onClick={()=>setImp(parseImport(impText))} style={seg(true)}>Preview</button>
-            <div style={{ flex:1 }}/>
-            {cases.length>0 && <button onClick={make} style={primary}>{targetId==="new"?`Create store · ${cases.length} cases`:`Log ${cases.length} readings to this store`}</button>}
-          </div>
-          {imp!=null && cases.length===0 && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>Couldn't read any cases — check the format (name, temp, target).</div>}
-          {cases.length>0 && <div style={{ marginTop:12 }}>
-            {cases.map((c,i)=>{ const st=c.cur>c.target+6?"crit":c.cur>c.target+2?"warn":"ok"; return (
-              <div key={i} style={{ display:"flex", alignItems:"center", gap:10, padding:"7px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:6 }}>
-                <Dot s={st}/><span style={{ flex:1, fontSize:13, color:P.frost }}>{c.id} {c.name}</span><span style={{ fontFamily:FM, color:sCol(st), fontSize:13 }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>/ {c.target}°</span>
-              </div>); })}
-            {targetId!=="new" && <div style={{ fontSize:11.5, color:P.cyan, marginTop:4 }}>Matching case IDs already in this store get a new logged reading added to their history. New IDs get added under an "Imported" rack.</div>}
-          </div>}
-        </div>
-        <div style={{ ...card, padding:15, marginBottom:14 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}><span style={badge(P.cyan)}>LIVE</span><div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost, letterSpacing:.5 }}>Connect my system's cloud</div></div>
-          <div style={{ fontSize:12.5, color:P.dim, marginBottom:10 }}>If your controllers report to a vendor cloud, authorize once and readings stream in — no hardware.</div>
-          <div style={{ display:"flex", gap:7, flexWrap:"wrap", marginBottom:10 }}>{BR.map(b=><button key={b} onClick={()=>setConnBrand(b)} style={seg(connBrand===b)}>{b}</button>)}</div>
-          <button style={ghost}>Authorize {connBrand} →</button>
-          <div style={{ fontSize:11.5, color:P.pewter, marginTop:8 }}>In the full product this opens your provider's sign-in. Built one brand at a time, starting with the most common in your market.</div>
-        </div>
-        <div style={{ ...card, padding:15 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}><span style={badge(P.violet)}>LIVE</span><div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost, letterSpacing:.5 }}>Install a gateway</div></div>
-          <div style={{ fontSize:12.5, color:P.dim }}>No usable cloud? Plug a small bridge into the store network. It finds the controllers and streams readings automatically — a one-time install you can do yourself.</div>
-        </div>
+
+          {zone("Controller report (PDF or CSV)","Danfoss SM800A report PDFs and CSV exports. Cases are sorted Rack → System → Case from their IDs (B06a = Rack B, System 06, case a).",false,<>
+            {picker(impBusy?"Reading file…":"Tap to choose a PDF or CSV",".csv,.txt,.tsv,.pdf,application/pdf,text/csv,text/plain",onFile)}
+            <div style={{ marginTop:10 }}><button onClick={()=>setShowPaste(v=>!v)} style={seg(false)}>{showPaste?"Hide paste box":"Or paste rows"}</button></div>
+            {showPaste && <div style={{ marginTop:10 }}>
+              <textarea value={impText} onChange={e=>setImpText(e.target.value)} placeholder={"Case,Temp,Target\nB06a Dairy,34,34"} style={{ ...inp, height:94, fontFamily:FM, resize:"vertical" }}/>
+              <div style={{ display:"flex", gap:8, marginTop:8 }}><button onClick={()=>setImpText(SAMPLE_CSV)} style={ghost}>Load sample</button><button onClick={()=>{ setImp(parseCsv(impText)); setImpInfo({}); }} style={seg(true)}>Preview</button></div>
+            </div>}
+            {impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>{impMsg}</div>}
+            {imp!=null && rows.length===0 && !impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>Couldn't read any cases. Check the columns (case name, temperature, setpoint).</div>}
+            {rows.length>0 && <div style={{ marginTop:14 }}>
+              <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.dim, marginBottom:8 }}>PREVIEW · {rows.length} CASES{impInfo.recordedAt?` · REPORT DATED ${impInfo.recordedAt.toLocaleDateString()}`:""}</div>
+              {Object.entries(byRack).map(([g,systems])=>(
+                <div key={g} style={{ display:"flex", justifyContent:"space-between", padding:"7px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:5, fontSize:13, color:P.frost }}>
+                  <span style={{ fontFamily:F, fontWeight:600, color:P.cyan }}>{g==="UNGROUPED"?"Ungrouped":`Rack ${g}`}</span>
+                  <span style={{ color:P.dim }}>{Object.keys(systems).length} systems · {Object.values(systems).flat().length} cases{impInfo.racks?.[g]?.suction?` · ${impInfo.racks[g].suction}`:""}</span>
+                </div>))}
+              {flagged.length>0 && <div style={{ marginTop:10 }}>
+                <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.amber, marginBottom:6 }}>OUT OF RANGE (NOT IN DEFROST) · {flagged.length}</div>
+                {flagged.slice(0,8).map(c=>{ const st=c.cur>c.target+6?"crit":"warn"; return (
+                  <div key={c.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"6px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:4 }}>
+                    <Dot s={st}/><span style={{ flex:1, fontSize:13, color:P.frost }}>{c.id} {c.name}</span><span style={{ fontFamily:FM, color:sCol(st), fontSize:13 }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>/ {c.target}°</span>
+                  </div>); })}
+                {flagged.length>8 && <div style={{ fontSize:11.5, color:P.dim }}>+ {flagged.length-8} more</div>}
+              </div>}
+              <button onClick={save} disabled={impBusy} style={{ ...primary, width:"100%", padding:"12px 16px", marginTop:14, opacity:impBusy?.6:1 }}>{impBusy?"Saving…":`Save ${rows.length} cases to this store`}</button>
+            </div>}
+          </>)}
+
+          {zone("Alarm history (CSV)","Export the alarm log from the system manager. Pumpdown keeps it so repeat offenders show up on the store page.",false,<>
+            {picker("Tap to choose an alarm CSV",".csv,.txt,.tsv,text/csv,text/plain",onAlarmFile)}
+            {alarmRows && alarmRows.length>0 && <div style={{ marginTop:12 }}>
+              <div style={{ fontSize:13, color:P.frost, marginBottom:8 }}>{alarmRows.length} alarm events found.</div>
+              <button onClick={saveAlarms} disabled={impBusy} style={{ ...primary, width:"100%", padding:"12px 16px", opacity:impBusy?.6:1 }}>{impBusy?"Saving…":`Save ${alarmRows.length} alarms`}</button>
+            </div>}
+          </>)}
+
+          {zone("Temperature graph PDFs","Graph printouts need the AI reader (next update, needs the AI connection). Report PDFs with readings already work above.",true)}
+        </>)}
       </Wrap>
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -789,7 +847,7 @@ export default function App({ profile, onSignOut }){
             <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
             <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
           </div>
-          {[["All stores", goHome],["Ask Pumpdown", ()=>{ setAiOpen(true); setDrawer(false); }],["Connect data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Notifications", ()=>{ go({screen:"notifications"}); setDrawer(false); }],["Truck stock", ()=>{ go({screen:"truck"}); setDrawer(false); }],["Setup · Techs & stores", ()=>{ go({screen:"setup"}); setDrawer(false); }]].map(([t,fn])=>(
+          {[["All stores", goHome],["Add location", ()=>{ go({screen:"addloc"}); setDrawer(false); }],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }]].map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...ghost, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>JUMP TO STORE</div>
@@ -803,7 +861,7 @@ export default function App({ profile, onSignOut }){
 
       {/* Pumpdown floating orb */}
       {!aiOpen && (
-        <button onClick={()=>setAiOpen(true)} aria-label="Ask Pumpdown" style={{ position:"fixed", right:18, bottom:20, zIndex:35, display:"flex", alignItems:"center", gap:10, background:"none", border:"none", cursor:"pointer" }}>
+        <button onClick={()=>setAiOpen(true)} aria-label="Ask Pumpdown" style={{ position:"fixed", right:18, bottom:64, zIndex:35, display:"flex", alignItems:"center", gap:10, background:"none", border:"none", cursor:"pointer" }}>
           <span style={{ fontFamily:F, fontWeight:600, letterSpacing:.5, fontSize:13, color:P.frost, background:"rgba(10,8,22,.7)", border:`1px solid ${P.line}`, borderRadius:999, padding:"7px 13px", backdropFilter:"blur(8px)" }}>Ask&nbsp;Pumpdown</span>
           <span style={{ width:58, height:58, borderRadius:"50%", background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", animation:"orbpulse 2.4s ease-in-out infinite" }}>
             <span style={{ width:24, height:24, borderRadius:"50%", background:P.bg0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, color:P.frost, fontWeight:700, fontSize:13 }}>P</span>
