@@ -205,8 +205,8 @@ const head={ fontFamily:F, fontWeight:600, fontSize:13, letterSpacing:1.5, color
 const badge=col=>({ fontFamily:F, fontWeight:700, fontSize:9, letterSpacing:.8, padding:"2px 7px", borderRadius:6, color:col, background:col+"1A", border:`1px solid ${col}55` });
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
-export default function App(){
-  const [user,setUser]=useState(null);
+export default function App({ profile, onSignOut }){
+  const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.job_title||"Refrigeration Technician", initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title]);
   const [techs,setTechs]=useState(TECHS_0);
   const [stores,setStores]=useState(STORES_0);
   const [alarms,setAlarms]=useState(ALARMS_0);
@@ -299,7 +299,6 @@ export default function App(){
   const askCase=id=>{ setAiOpen(true); send(`what's wrong with ${id}`); };
   const mic=()=>{ try{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return; const r=new SR(); r.lang="en-US"; r.interimResults=false; r.onresult=e=>setChatIn(e.results[0][0].transcript); r.start(); }catch(e){} };
 
-  if(!user) return <Login techs={techs} onPick={u=>{ setUser(u); goHome(); }}/>;
 
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
   const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>(a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1)); };
@@ -358,7 +357,7 @@ export default function App(){
           <div style={{ position:"absolute", left:0, right:0, bottom:0, padding:"5px 7px", background:"linear-gradient(180deg, transparent, #000a)", fontSize:10 }}><div style={{ color:P.frost, fontWeight:600 }}>{ph.cap}</div><div style={{ color:P.dim, fontFamily:FM }}>{ph.who} · {ph.date}</div></div>
         </div>
       ))}
-      <button className="glow" style={{ aspectRatio:"1", borderRadius:R, border:`1px dashed ${P.lineLt}`, background:"transparent", color:P.dim, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:4, fontFamily:F, fontSize:12 }}><span style={{ fontSize:20, color:P.violet }}>+</span> Add photo</button>
+      <button className="glow" style={{ aspectRatio:"1", borderRadius:R, border:`1px dashed ${P.lineLt}`, background:"transparent", color:P.dim, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:4, fontFamily:F, fontSize:12 }}><span style={{ fontSize:20, color:P.violet }}>+</span> Add photo <span style={{ fontSize:9, color:P.pewter }}>COMING SOON</span></button>
     </div>
   );
   const unitTabBar = () => (
@@ -788,7 +787,7 @@ export default function App(){
           <div style={{ display:"flex", alignItems:"center", gap:11, paddingBottom:16, borderBottom:`1px solid ${P.line}`, marginBottom:14 }}>
             <div style={{ width:42, height:42, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.bg0, background:`linear-gradient(135deg, ${user.tint}, ${P.pink})` }}>{user.initials}</div>
             <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
-            <button onClick={()=>{ setUser(null); setDrawer(false); }} style={seg(false)}>Switch</button>
+            <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
           </div>
           {[["All stores", goHome],["Ask Pumpdown", ()=>{ setAiOpen(true); setDrawer(false); }],["Connect data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Notifications", ()=>{ go({screen:"notifications"}); setDrawer(false); }],["Truck stock", ()=>{ go({screen:"truck"}); setDrawer(false); }],["Setup · Techs & stores", ()=>{ go({screen:"setup"}); setDrawer(false); }]].map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...ghost, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
@@ -857,23 +856,4 @@ function Crumb({ path, onBack }){ return (
   </div>
 ); }
 
-function Login({ techs, onPick }){
-  return (
-    <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');`}</style>
-      <DotWave/>
-      <div style={{ position:"relative", zIndex:1, maxWidth:560, margin:"0 auto", padding:"clamp(50px,12vh,120px) 20px 0", textAlign:"center" }}>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:42, letterSpacing:3, marginBottom:8 }}><span style={{ color:P.frost }}>PUMP</span><span style={{ color:P.magenta }}>DOWN</span></div>
-        <p style={{ color:P.dim, fontSize:15, marginBottom:34 }}>Sign in to load your stores. <span style={{ color:P.pewter }}>(Demo — pick a profile; real email/password comes with the backend.)</span></p>
-        <div style={{ display:"grid", gap:12 }}>
-          {techs.map(t=>(
-            <button key={t.id} onClick={()=>onPick(t)} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:14, padding:"15px 16px", cursor:"pointer", textAlign:"left", color:P.txt }}>
-              <div style={{ width:46, height:46, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:17, color:P.bg0, background:`linear-gradient(135deg, ${t.tint}, ${P.pink})` }}>{t.initials}</div>
-              <div><div style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost, letterSpacing:.5 }}>{t.name}</div><div style={{ fontSize:12, color:P.dim }}>{t.role}</div></div>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+export { P, F, FB, R, RB, card, inp, lbl, primary, ghost, seg, DotWave };
