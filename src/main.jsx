@@ -66,7 +66,7 @@ function Root() {
   return (
     <>
       <TrialBar profile={profile} />
-      <App profile={profile} onSignOut={signOut} />
+      <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />
     </>
   );
 }

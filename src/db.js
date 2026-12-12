@@ -9,7 +9,7 @@ export async function loadStores() {
     supabase.from("racks").select("*").order("code"),
     supabase.from("cases").select("*").order("code"),
     supabase.from("rtus").select("*").order("code"),
-    supabase.from("readings").select("case_id,recorded_at,temp_f").order("recorded_at").limit(20000),
+    supabase.from("readings").select("case_id,recorded_at,temp_f").gte("recorded_at", new Date(Date.now() - 90 * 86400000).toISOString()).order("recorded_at").limit(50000),
   ]);
   const bad = [s, r, c, u, rd].find((x) => x.error);
   if (bad) throw bad.error;

@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { supabase } from "./supabase.js";
 import { P, F, FB, card, inp, lbl, primary, DotWave } from "./App.jsx";
+import { PLANS } from "./plans.js";
 
-export const PLANS = [
-  { id: "technician", name: "Technician", price: "9.99",  stores: "5",         storesNote: "Up to 5 stores",  tint: P.cyan,    blurb: "For the solo tech running a route." },
-  { id: "supervisor", name: "Supervisor", price: "24.99", stores: "15",        storesNote: "Up to 15 stores", tint: P.violet,  blurb: "For leads covering a bigger territory.", popular: true },
-  { id: "contractor", name: "Contractor", price: "50",    stores: "Unlimited", storesNote: "Unlimited stores", tint: P.magenta, blurb: "For fleets and service contractors." },
-];
+const TINTS = { technician: P.cyan, supervisor: P.violet, contractor: P.magenta };
 
 const FONT = `@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');`;
 
@@ -134,7 +131,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 14 }}>
-        {PLANS.map((p) => (
+        {PLANS.map((rawP) => { const p = { ...rawP, tint: TINTS[rawP.id] }; return (
           <div key={p.id} style={{ ...card, padding: 20, borderTop: `3px solid ${p.tint}`, display: "flex", flexDirection: "column", gap: 10, position: "relative" }}>
             {p.popular && <div style={{ position: "absolute", top: 12, right: 12, fontFamily: F, fontSize: 9, letterSpacing: 1, color: P.bg0, background: p.tint, padding: "2px 8px", borderRadius: 6, fontWeight: 700 }}>MOST POPULAR</div>}
             <div style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, letterSpacing: 0.5 }}>{p.name}</div>
@@ -150,7 +147,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
               {busy === p.id ? "Starting…" : "Start free trial"}
             </button>
           </div>
-        ))}
+        ); })}
       </div>
 
       {err && <div style={{ color: P.crit, fontSize: 13, textAlign: "center", marginTop: 14 }}>{err}</div>}

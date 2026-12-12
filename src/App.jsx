@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
 import { loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase } from "./db.js";
+import { PLANS, planById, PLAN_COLORS } from "./plans.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
@@ -144,8 +145,8 @@ const head={ fontFamily:F, fontWeight:600, fontSize:13, letterSpacing:1.5, color
 const badge=col=>({ fontFamily:F, fontWeight:700, fontSize:9, letterSpacing:.8, padding:"2px 7px", borderRadius:6, color:col, background:col+"1A", border:`1px solid ${col}55` });
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
-export default function App({ profile, onSignOut }){
-  const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.job_title||"Refrigeration Technician", initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title]);
+export default function App({ profile, onSignOut, refreshProfile }){
+  const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:(planById(profile?.plan)?.name||"Technician")+" package", initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title]);
   const [techs,setTechs]=useState([]);
   const [stores,setStores]=useState([]);
   const [alarms,setAlarms]=useState([]);
@@ -172,7 +173,7 @@ export default function App({ profile, onSignOut }){
   const [loading,setLoading]=useState(true); const [loadErr,setLoadErr]=useState("");
   const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
   const [confirmDel,setConfirmDel]=useState(false);
-  const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({});
+  const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
@@ -500,6 +501,45 @@ export default function App({ profile, onSignOut }){
     </Wrap>
   );
 
+  const PlanScreen = () => {
+    const cur=profile?.plan;
+    const pick=async(p)=>{
+      if(p.limit!=null && stores.length>p.limit){ setPlanMsg(`You have ${stores.length} stores and ${p.name} allows ${p.limit}. Remove some first.`); return; }
+      setPlanMsg(""); setPlanBusy(p.id);
+      const { error }=await supabase.rpc("start_beta_trial",{ chosen:p.id });
+      if(error){ setPlanMsg(error.message); setPlanBusy(""); return; }
+      await refreshProfile?.(); setPlanBusy(""); back();
+    };
+    return (
+      <Wrap>
+        <Crumb path={["Package"]} onBack={back}/>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Your package</div>
+        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>
+        <div style={{ display:"grid", gap:12 }}>
+          {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur; return (
+            <div key={p.id} style={{ ...card, padding:16, borderLeft:`4px solid ${col}`, borderColor:on?col:undefined }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost }}>{p.name}</span><span style={{ fontFamily:FM, color:col }}>${p.price}/mo</span></div>
+              <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.blurb}</div>
+              {on ? <span style={badge(col)}>CURRENT PLAN</span> : <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>}
+            </div>); })}
+        </div>
+        {planMsg && <div style={{ color:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
+      </Wrap>
+    );
+  };
+
+  const Team = () => (
+    <Wrap>
+      <Crumb path={["Team"]} onBack={back}/>
+      <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:10 }}>Team</div>
+      <div style={{ ...card, padding:"24px 18px", textAlign:"center" }}>
+        <span style={badge(P.pewter)}>COMING SOON</span>
+        <div style={{ fontSize:13.5, color:P.dim, margin:"12px 0 6px" }}>{profile?.plan==="contractor"?"Add supervisors, and each supervisor adds their technicians.":"Invite your technicians. You'll see the stores they maintain."}</div>
+        <div style={{ fontSize:12.5, color:P.pewter }}>Invites are the next build. Nothing to set up yet.</div>
+      </div>
+    </Wrap>
+  );
+
   const Rack = () => (
     <Wrap>
       <Crumb path={[aStore.name, aRack.name]} onBack={back}/>
@@ -820,7 +860,7 @@ export default function App({ profile, onSignOut }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -853,7 +893,13 @@ export default function App({ profile, onSignOut }){
             <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
             <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
           </div>
-          {[["All stores", goHome],["Add location", ()=>{ go({screen:"addloc"}); setDrawer(false); }],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }]].map(([t,fn])=>(
+          {(()=>{ const pl=planById(profile?.plan); if(!pl) return null; const col=PLAN_COLORS[pl.id]; const left=profile.trial_ends_at?Math.max(0,Math.ceil((new Date(profile.trial_ends_at)-Date.now())/86400000)):null;
+            return <div style={{ ...card, borderLeft:`4px solid ${col}`, padding:"12px 14px", marginBottom:12 }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{pl.name} package</span><span style={{ fontFamily:FM, fontSize:12, color:col }}>${pl.price}/mo</span></div>
+              <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit==null?"unlimited":pl.limit} stores used{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
+              <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
+            </div>; })()}
+          {[["All stores", goHome],["Add location", ()=>{ go({screen:"addloc"}); setDrawer(false); }],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.plan==="supervisor"||profile?.plan==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[])].map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...ghost, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>JUMP TO STORE</div>
