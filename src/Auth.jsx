@@ -148,7 +148,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
             <div style={{ fontSize: 14, color: P.txt, display: "grid", gap: 6, margin: "4px 0 8px" }}>
               <div>✓ {p.storesNote}</div>
               <div>✓ {p.seats}</div>
-              <div>✓ Pumpdown AI assistant</div>
+              <div>✓ Pumpdown AI assistant with a monthly usage allowance{p.id !== "technician" ? ", shared by your team" : ""} (smaller during the free trial)</div>
               <div>✓ CSV imports from controllers</div>
               <div>✓ 7-day free trial</div>
             </div>

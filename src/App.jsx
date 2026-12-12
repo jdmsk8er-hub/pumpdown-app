@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
+import { loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
@@ -75,30 +75,51 @@ function brain(qRaw, stores, alarms, msgs){
   return { text:`I'm the Pumpdown assistant. Try: "what's my priority today?", "what changed overnight?", "what's wrong with B12?", or "what parts for B12?"` };
 }
 
-const AI_SYS = `You are the Pumpdown assistant, the AI built into Pumpdown Refrigeration — an app for commercial refrigeration technicians. You have deep, practical refrigeration knowledge: parallel/rack compressor systems, low- and med-temp circuits, superheat and subcooling, head pressure and condensers, defrost cycles, evaporator coils and fans, common compressor failure modes (tripped safeties on high head pressure or low oil, failed contactor or start components, overload/thermal trips, locked rotor, loss of charge, bad valves/reeds), RTUs and HVAC, refrigerants, and electrical controls.
-Talk like an experienced tech helping another tech: plain language, concise (2–5 sentences), specific and practical. When asked to diagnose, give the most likely causes ranked and the first things to check. Ground answers in the live system snapshot provided — actual racks, compressor states, readings, and notes. Be honest when something can't be known from the data alone, and remember you advise — the tech verifies, especially anything electrical or refrigerant-related. Plain prose only: no markdown headers, no bullet characters.
-
-You can take real actions in the app with the provided tools: adjust_inventory (add or remove truck-stock parts the tech used or restocked — negative delta removes) and set_pm_date (update a unit's preventive-maintenance date, defaulting to today). When the tech reports a job done, work out from the snapshot which units and parts are involved, call the tool(s) to update the data, then confirm in plain words exactly what you changed and the new counts and dates. If which units are involved is genuinely ambiguous, ask one quick clarifying question instead of guessing.`;
-
-function snapshot(stores, alarms, msgs, truck, node){
-  const lines = stores.map(s=>{
-    const racks = (s.racks||[]).map(r=>{
-      const comps = r.comps.map(c=>`C${c.n} ${c.on?"running":"DOWN"}`).join(", ");
-      const cases = r.cases.map(c=>`${c.id} ${c.name} ${c.cur}°/${c.target}° ${c.status} (${c.refrig}; PM ${c.pmDate})${c.remark&&c.status!=="ok"&&!c.remark.startsWith("No analysis")?` [${c.remark}]`:""}${c.defrost==="On"?" (in defrost)":""}`).join("; ");
-      return `  Rack ${r.id} (${r.name}; controls ${r.systems.join(" & ")}; compressors: ${comps}; suction ${r.suction}, condenser ${r.condenser}) → ${cases}`;
-    }).join("\n");
-    const rtus = (s.rtus||[]).map(u=>{ const belts=(u.parts?.belts||[]).map(b=>`${b.qty}× ${b.spec}`).join(", "); return `${u.id} ${u.type} ${u.status} (PM ${u.pmDate}; ${belts?`belts: ${belts}`:"no belts"})${u.note?` — ${u.note}`:""}`; }).join("; ");
-    return `STORE ${s.name} ${s.number}:\n${racks}${rtus?`\n  RTUs: ${rtus}`:""}`;
-  }).join("\n");
-  const tk = (truck||[]).map(t=>`${t.part} ×${t.qty}`).join("; ")||"empty";
-  const where = node.screen==="case"?`looking at case ${node.caseId}`:node.screen==="rack"?`looking at rack ${node.rackId}`:node.screen==="store"?"looking at a store":"on the home screen";
-  return `LIVE SYSTEM SNAPSHOT (the tech is currently ${where}). Today is ${new Date().toISOString().slice(0,10)}.\n${lines}\nTRUCK STOCK: ${tk}\nAlarms: ${alarms.map(a=>`${a.store} — ${a.text} [${a.state}]`).join("; ")||"none"}\nTech notes/hand-offs: ${msgs.map(m=>`${m.who}: ${m.text}`).join("; ")||"none"}`;
+// What the assistant is allowed to see: a compact snapshot of this person's own stores (never other accounts).
+const f1 = n => (Number.isFinite(+n) ? Math.round(+n*10)/10 : "?");
+function caseLine(c, full){
+  return `${c.id} ${c.name}: ${f1(c.cur)}F, setpoint ${f1(c.target)}F, ${c.status}${c.defrost==="On"?", IN DEFROST":""}${c.refrig?`, ${c.refrig}`:""}${c.ctrlModel?`, ctrl ${c.ctrlModel}`:""}${full&&c.model?`, model ${c.model}`:""}${full&&c.serial?`, serial ${c.serial}`:""}${full&&c.pmDate&&c.pmDate!=="—"?`, last PM ${c.pmDate}`:""}`;
+}
+function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf, myId }){
+  const L=[`Today is ${new Date().toISOString().slice(0,10)}. Readings come from imported controller reports, not a live feed. Pressures reported by controllers are usually psi gauge, but confirm with the tech when it matters.`];
+  if(node.screen==="case"&&aCase) L.push(`The tech is looking at case ${aCase.id} in rack ${aRack?.id} at ${aStore?.name}.`);
+  else if(node.screen==="rack"&&aRack) L.push(`The tech is looking at rack ${aRack.id} at ${aStore?.name}.`);
+  else if(node.screen==="store"&&aStore) L.push(`The tech is looking at the store ${aStore.name}.`);
+  else L.push("The tech is on the home screen.");
+  stores.forEach(s=>{
+    const mine=s.ownerId===myId;
+    L.push(`\nSTORE ${s.name}${s.number?` ${s.number}`:""} | controller: ${s.controller||"unknown"} | elevation: ${s.elevation!=null?s.elevation+" ft":"NOT SET (ask or state your assumption)"}${mine?"":` | maintained by ${nameOf(s.ownerId)}`}`);
+    let shown=0;
+    (s.racks||[]).forEach(r=>{
+      const refs=[...new Set(r.cases.map(c=>c.refrig).filter(Boolean))].join("/")||"refrigerant unknown";
+      const bad=r.cases.filter(c=>c.status!=="ok");
+      L.push(`  Rack ${r.id}: ${refs}; suction ${r.suction??"?"}; condenser ${r.condenser??"?"}; ${r.cases.length} cases, ${bad.filter(c=>c.status==="crit").length} critical, ${bad.filter(c=>c.status==="warn").length} warning`);
+      bad.sort((p,q)=>(p.status==="crit"?0:1)-(q.status==="crit"?0:1)).forEach(c=>{ if(shown<14){ shown++; L.push(`    ${caseLine(c,false)}${c.remark&&!String(c.remark).startsWith("No analysis")?` [${c.remark}]`:""}`); } });
+    });
+    (s.rtus||[]).forEach(u=>{ if(u.status&&u.status!=="ok") L.push(`  RTU ${u.id} ${u.type||""}: ${u.status}${u.note?` - ${u.note}`:""}`); });
+  });
+  if(aRack&&(node.screen==="rack"||node.screen==="case")){
+    L.push(`\nFOCUS: all cases in rack ${aRack.id} at ${aStore?.name}`);
+    aRack.cases.slice(0,60).forEach(c=>L.push(`  ${caseLine(c,true)}`));
+  }
+  if(aCase&&node.screen==="case"){
+    const h=hist(aCase); const now=Date.now(); const day=h.filter(p=>p.t>=now-864e5), wk=h.filter(p=>p.t>=now-7*864e5);
+    const st=l=>l.length?`min ${f1(Math.min(...l.map(p=>p.temp)))}F, max ${f1(Math.max(...l.map(p=>p.temp)))}F, avg ${f1(l.reduce((a,p)=>a+p.temp,0)/l.length)}F (${l.length} readings)`:"no readings";
+    L.push(`FOCUS CASE ${aCase.id} history: last 24h ${st(day)}; last 7 days ${st(wk)}.`);
+  }
+  const act=alarms.filter(a=>a.state==="active").slice(0,25);
+  L.push(`\nACTIVE ALARMS: ${act.length?act.map(a=>`${a.store} - ${a.text}`).join("; "):"none"}`);
+  let out=L.join("\n"); if(out.length>12500) out=out.slice(0,12500)+"\n(snapshot truncated)";
+  return out;
 }
 
-const TOOLS = [
-  { name:"adjust_inventory", description:"Add or remove a quantity of a part in the tech's truck stock. Use a negative delta to remove parts used on a job, positive to restock.", input_schema:{ type:"object", properties:{ part:{ type:"string", description:"Part name or close match, e.g. 'BX-48 V-belt'." }, delta:{ type:"integer", description:"Change in quantity. Negative removes, positive adds." } }, required:["part","delta"] } },
-  { name:"set_pm_date", description:"Set or update the preventive-maintenance (PM) date on a unit — an RTU or a refrigeration case. Defaults to today if no date is given.", input_schema:{ type:"object", properties:{ unit:{ type:"string", description:"Unit id or name, e.g. 'RTU-1' or 'A4'." }, store:{ type:"string", description:"Store name or number, optional, to disambiguate." }, date:{ type:"string", description:"ISO date YYYY-MM-DD, optional (defaults to today)." } }, required:["unit"] } },
-];
+const limitMessage=(reason,st)=>{
+  const d=st?.resets_at?new Date(st.resets_at).toLocaleDateString([], { month:"short", day:"numeric", timeZone:"UTC" }):"next month";
+  if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance.`;
+  if(reason==="day_limit") return "That's the daily limit for one person. It keeps the monthly allowance from running out in a day. Try again tomorrow.";
+  if(reason==="rate") return "Easy there. Give it a minute and try again.";
+  return "The AI assistant needs an active package. Check your package from the menu.";
+};
 
 const SAMPLE_CSV = `Case,Temp,Target
 B06a Dairy,34,34
@@ -171,7 +192,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [newStore,setNewStore]=useState({number:"",name:"",address:"",phone:""});
   const [newPart,setNewPart]=useState({part:"",qty:"1"});
   const [loading,setLoading]=useState(true); const [loadErr,setLoadErr]=useState("");
-  const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
+  const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
   const [confirmDel,setConfirmDel]=useState(false);
   const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
@@ -181,9 +202,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   // Pumpdown assistant
   const [aiOpen,setAiOpen]=useState(false);
-  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant, your AI tech helper. I know refrigeration — ask me to diagnose a case, explain a reading, or what needs attention. I'll reason over your live system data."}]);
+  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps for your store's elevation. I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
   const [chatIn,setChatIn]=useState("");
-  const [thinking,setThinking]=useState(false);
+  const [thinking,setThinking]=useState(false); const [aiStatus,setAiStatus]=useState(null);
 
   const aStore = stores.find(s=>s.id===node.storeId);
   const aRack  = aStore?.racks.find(r=>r.id===node.rackId);
@@ -206,40 +227,24 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const findNode=text=>{ const m=(text||"").toLowerCase().match(/\b([a-z]\d{1,2}[a-z]?)\b/); if(!m) return null; let f=null; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===m[1]) f={s,r,c}; }))); return f?{label:`Open ${f.c.id}`, node:{screen:"case",storeId:f.s.id,rackId:f.r.id,caseId:f.c.id}}:null; };
   const send=async(arg)=>{
-    const text=(arg!=null?arg:chatIn).trim(); if(!text) return;
+    const text=(arg!=null?arg:chatIn).trim(); if(!text||thinking) return;
+    if(text.length>1500){ setChat(c=>[...c,{role:"ai",text:"Keep each message under 1,500 characters. Shorter and focused gets better answers and uses less of your allowance."}]); return; }
+    const history=chat.filter(m=>m.role==="user"||m.real).slice(-6).map(m=>({ role:m.role==="user"?"user":"assistant", content:m.text }));
     setChat(c=>[...c,{role:"user",text}]); setChatIn(""); setThinking(true);
     const action=findNode(text);
-    const wTruck=JSON.parse(JSON.stringify(truck)), wStores=JSON.parse(JSON.stringify(stores)); const today=new Date().toISOString().slice(0,10);
-    const runTool=(name,input)=>{ try{
-      if(name==="adjust_inventory"){ const q=(input.part||"").toLowerCase(); let it=wTruck.find(t=>t.part.toLowerCase().includes(q)||q.includes(t.part.toLowerCase())); const d=Math.round(Number(input.delta)||0);
-        if(!it){ if(d>0){ it={id:Date.now()+Math.random(),part:input.part,qty:0}; wTruck.push(it); } else return `No "${input.part}" in truck stock to remove.`; }
-        it.qty=Math.max(0,it.qty+d); return `Truck stock — ${it.part}: now ${it.qty} (${d>=0?"+":""}${d}).`; }
-      if(name==="set_pm_date"){ const u=(input.unit||"").toLowerCase(), date=input.date||today; let hit=null;
-        wStores.forEach(s=>{ if(input.store && !(s.name.toLowerCase().includes(input.store.toLowerCase())||String(s.number).includes(input.store))) return;
-          (s.rtus||[]).forEach(x=>{ if(x.id.toLowerCase()===u||x.name.toLowerCase().includes(u)){ x.pmDate=date; hit=`${s.name} ${x.id}`; } });
-          (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===u||c.name.toLowerCase().includes(u)){ c.pmDate=date; hit=`${s.name} ${c.id}`; } })); });
-        return hit?`PM date on ${hit} → ${date}.`:`Couldn't find unit "${input.unit}".`; }
-      }catch(e){ return "Tool error."; } return "Unknown tool."; };
     try{
-      let messages=[{ role:"user", content:`${snapshot(stores,alarms,msgs,truck,node)}\n\nThe tech says: ${text}` }];
-      let finalText="", acted=false, guard=0;
-      while(guard++<5){
-        const res=await fetch("https://api.anthropic.com/v1/messages",{ method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ model:"claude-sonnet-4-6", max_tokens:1000, system:AI_SYS, tools:TOOLS, messages }) });
-        if(!res.ok) throw new Error("api"); const data=await res.json(); const content=data.content||[];
-        messages.push({ role:"assistant", content });
-        finalText=content.filter(b=>b.type==="text").map(b=>b.text).join("\n").trim();
-        const tus=content.filter(b=>b.type==="tool_use"); if(!tus.length) break;
-        acted=true; messages.push({ role:"user", content:tus.map(tu=>({ type:"tool_result", tool_use_id:tu.id, content:String(runTool(tu.name,tu.input)) })) });
-      }
-      if(acted){ setTruck(wTruck); setStores(wStores); }
-      setChat(c=>[...c,{ role:"ai", text:finalText||"Done.", action }]);
+      const { data:{ session } }=await supabase.auth.getSession();
+      const res=await fetch("/api/ask",{ method:"POST", headers:{ "Content-Type":"application/json", Authorization:`Bearer ${session?.access_token||""}` },
+        body:JSON.stringify({ messages:[...history,{role:"user",content:text}], context:buildContext({ stores, alarms, node, aStore, aRack, aCase, hist:historyFor, nameOf, myId:profile?.id }) }) });
+      let j=null; try{ j=await res.json(); }catch(e){}
+      if(res.ok&&j?.text){ setChat(c=>[...c,{ role:"ai", real:true, text:j.text, action }]); if(j.status) setAiStatus(j.status); }
+      else if(res.status===429){ setChat(c=>[...c,{ role:"ai", text:limitMessage(j?.reason,j?.status) }]); if(j?.status) setAiStatus(j.status); }
+      else if(res.status===401){ setChat(c=>[...c,{ role:"ai", text:"Your session expired. Sign out and back in, then try again." }]); }
+      else if(j?.reason==="busy"||j?.reason==="too_long"){ setChat(c=>[...c,{ role:"ai", text:j.error }]); }
+      else throw new Error(j?.reason||"offline");
     }catch(e){
-      try{
-        const res=await fetch("https://api.anthropic.com/v1/messages",{ method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ model:"claude-sonnet-4-6", max_tokens:1000, system:AI_SYS, messages:[{ role:"user", content:`${snapshot(stores,alarms,msgs,truck,node)}\n\nThe tech says: ${text}` }] }) });
-        if(!res.ok) throw new Error("api2"); const data=await res.json();
-        const out=(data.content||[]).map(b=>b&&b.type==="text"?b.text:"").join("").trim(); if(!out) throw new Error("empty");
-        setChat(c=>[...c,{ role:"ai", text:out, action }]);
-      }catch(e2){ const a=brain(text,stores,alarms,msgs); setChat(c=>[...c,{ role:"ai", ...a }]); }
+      const a=brain(text,stores,alarms,msgs);
+      setChat(c=>[...c,{ role:"ai", ...a, text:`The full AI assistant isn't available right now, so this is a basic answer from your data.\n\n${a.text}`, action:a.action||action }]);
     }
     setThinking(false);
   };
@@ -248,6 +253,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setHistories({}); setAlarms(await loadAlarms(st)); setTeam(await loadTeam().catch(()=>[])); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your stores."); } setLoading(false); };
   useEffect(()=>{ reload(); },[profile?.id]);
+  useEffect(()=>{ if(aiOpen) loadAiStatus().then(setAiStatus).catch(()=>{}); },[aiOpen]);
   useEffect(()=>{ if(node.screen!=="case"||!aRack) return; const ids=aRack.cases.map(c=>c.dbId).filter(id=>!(id in histories)); if(!ids.length) return; let live=true; loadHistory(ids).then(h=>{ if(live) setHistories(p=>({...p,...h})); }).catch(()=>{}); return ()=>{ live=false; }; },[node.screen,node.storeId,node.rackId,stores]);
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
@@ -258,7 +264,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const submitLoc=async()=>{
     if(!newLoc.name.trim()){ setLocErr("Give the location a name."); return; }
     setLocErr(""); setLocBusy(true);
-    try{ const row=await addStore({ ...newLoc, ownerId:node.ownerId }); await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
+    try{ const row=await addStore({ ...newLoc, ownerId:node.ownerId }); await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
     catch(e){ setLocErr(e.message||"Couldn't add that location."); }
     setLocBusy(false);
   };
@@ -439,8 +445,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ fontSize:12.5, color:P.dim, marginTop:4 }}>{aStore.address}</div>
         {aStore.phone && <div style={{ fontSize:12.5, color:P.cyan, marginTop:2 }}>{aStore.phone}</div>}
         {aStore.controller && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>Controller: <span style={{ color:P.frost }}>{aStore.controller}</span></div>}
+        <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{aStore.elevation!=null?<>Elevation: <span style={{ color:P.frost }}>{Number(aStore.elevation).toLocaleString()} ft</span></>:<span style={{ color:P.amber }}>Elevation not set. Tap Edit so the assistant can correct gauge pressures for altitude.</span>}</div>
         {aStore.ownerId!==profile.id && <div style={{ fontSize:12, color:P.cyan, marginTop:6 }}>Maintained by {nameOf(aStore.ownerId)} · {roleOfId(aStore.ownerId)}</div>}
-        <div style={{ display:"flex", gap:8, marginTop:12 }}><button onClick={()=>{ setImpTarget(aStore.id); setImp(null); setImpText(""); setImpMsg(""); go({screen:"connect"}); }} style={primary}>Import data</button><button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0] }); setEditStore(v=>!v); }} style={ghost}>{editStore?"Close":"Edit"}</button></div>
+        <div style={{ display:"flex", gap:8, marginTop:12 }}><button onClick={()=>{ setImpTarget(aStore.id); setImp(null); setImpText(""); setImpMsg(""); go({screen:"connect"}); }} style={primary}>Import data</button><button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0], elevation:aStore.elevation??"" }); setEditStore(v=>!v); }} style={ghost}>{editStore?"Close":"Edit"}</button></div>
       </div>
       {editStore && <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ display:"grid", gap:11 }}>
@@ -448,6 +455,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           <div><label style={lbl}>Store #</label><input style={inp} value={storeForm.number||""} onChange={e=>setStoreForm(f=>({...f,number:e.target.value}))}/></div>
           <div><label style={lbl}>Address</label><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))}/></div>
           <div><label style={lbl}>Phone</label><input style={inp} value={storeForm.phone||""} onChange={e=>setStoreForm(f=>({...f,phone:e.target.value}))}/></div>
+          <div><label style={lbl}>Elevation in feet</label><input style={inp} inputMode="numeric" value={storeForm.elevation??""} onChange={e=>setStoreForm(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="e.g. 5280"/></div>
           <div><label style={lbl}>Controller / system manager</label>
             <select style={{ ...inp, appearance:"auto" }} value={storeForm.controller||""} onChange={e=>setStoreForm(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           <div style={{ display:"flex", gap:9 }}><button onClick={()=>setEditStore(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ if(!(storeForm.name||"").trim()) return; try{ await updateStore(aStore.id,storeForm); setEditStore(false); await reload(); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>
@@ -543,6 +551,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
           <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
           <div><label style={lbl}>Store # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
           <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown"/></div>
+          <div><label style={lbl}>Elevation in feet (optional)</label><input style={inp} inputMode="numeric" value={newLoc.elevation} onChange={e=>setNewLoc(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="e.g. 5280"/>
+            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>Lets the assistant correct gauge pressures for altitude.</div></div>
           <div><label style={lbl}>Controller / system manager</label>
             <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
@@ -570,7 +580,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur; return (
             <div key={p.id} style={{ ...card, padding:16, borderLeft:`4px solid ${col}`, borderColor:on?col:undefined }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost }}>{p.name}</span><span style={{ fontFamily:FM, color:col }}>${p.price}/mo</span></div>
-              <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.seats}</div>
+              <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.seats} · AI assistant included</div>
               {on ? <span style={badge(col)}>CURRENT PLAN</span> : <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>}
             </div>); })}
         </div>
@@ -1070,6 +1080,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
             <div style={{ flex:1 }}><div style={{ fontFamily:F, fontWeight:600, fontSize:15, letterSpacing:1, color:P.frost }}>PUMPDOWN</div><div style={{ fontSize:11, color:P.cyan }}>AI tech assistant · refrigeration expert</div></div>
             <button onClick={()=>setAiOpen(false)} style={seg(false)}>Close</button>
           </div>
+          {aiStatus && (()=>{ const pct=Math.min(100,Number(aiStatus.pct)||0); const col=pct>=90?P.crit:pct>=70?P.amber:P.cyan;
+            const d=aiStatus.resets_at?new Date(aiStatus.resets_at).toLocaleDateString([], { month:"short", day:"numeric", timeZone:"UTC" }):"";
+            return <div style={{ padding:"9px 16px 10px", borderBottom:`1px solid ${P.line}` }}>
+              <div style={{ display:"flex", justifyContent:"space-between", fontSize:11.5, color:P.dim }}><span>AI allowance this month{team.length>1?" · shared with your team":""}</span><span style={{ color:col, fontFamily:FM }}>{pct<=0?"0":pct<1?"<1":pct<10?pct.toFixed(1):Math.round(pct)}% used</span></div>
+              <div style={{ height:6, borderRadius:3, background:P.line, marginTop:6, overflow:"hidden" }}><div style={{ width:`${Math.max(pct>0?2:0,pct)}%`, height:"100%", background:col, transition:"width .4s" }}/></div>
+              <div style={{ fontSize:10.5, color:P.pewter, marginTop:5 }}>{aiStatus.ok||aiStatus.reason==="rate"?`Resets ${d}`:aiStatus.reason==="month_limit"?`Allowance used. Resets ${d}`:aiStatus.reason==="day_limit"?"Daily limit reached. Try again tomorrow":"Needs an active package"}</div>
+            </div>; })()}
           <div style={{ flex:1, overflowY:"auto", padding:"14px 16px", display:"flex", flexDirection:"column", gap:10 }}>
             {chat.map((m,i)=>(
               <div key={i} style={{ display:"flex", justifyContent:m.role==="user"?"flex-end":"flex-start" }}>
@@ -1083,12 +1100,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
           </div>
           <div style={{ padding:"10px 12px", borderTop:`1px solid ${P.line}` }}>
             <div style={{ display:"flex", gap:7, overflowX:"auto", paddingBottom:9 }}>
-              {SUGGEST.map(s=><button key={s} onClick={()=>send(s)} style={{ ...seg(false), whiteSpace:"nowrap", flexShrink:0 }}>{s}</button>)}
+              {SUGGEST.map(s=><button key={s} disabled={thinking} onClick={()=>send(s)} style={{ ...seg(false), whiteSpace:"nowrap", flexShrink:0 }}>{s}</button>)}
             </div>
             <div style={{ display:"flex", gap:8, alignItems:"center" }}>
               <button onClick={mic} aria-label="Voice" style={{ ...ghost, padding:"9px 11px", display:"flex", alignItems:"center" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={P.cyan} strokeWidth="2" strokeLinecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-              <input value={chatIn} onChange={e=>setChatIn(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") send(); }} placeholder="Ask Pumpdown anything…" style={{ ...inp, flex:1 }}/>
-              <button onClick={()=>send()} style={primary}>Send</button>
+              {(()=>{ const blocked=!!aiStatus&&!aiStatus.ok&&aiStatus.reason!=="rate"; return <>
+              <input value={chatIn} maxLength={1500} disabled={blocked} onChange={e=>setChatIn(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") send(); }} placeholder={blocked?"AI allowance used":"Ask Pumpdown anything…"} style={{ ...inp, flex:1, opacity:blocked?.5:1 }}/>
+              <button onClick={()=>send()} disabled={blocked||thinking} style={{ ...primary, opacity:blocked||thinking?.5:1 }}>Send</button></>; })()}
             </div>
           </div>
         </div>

@@ -57,7 +57,7 @@ export async function loadStores() {
 
   return (sRes.data || []).map((x) => ({
     id: x.id, ownerId: x.owner_id, number: x.number, name: x.name, address: x.address, phone: x.phone,
-    controller: x.controller || "", overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
+    controller: x.controller || "", elevation: x.elevation_ft ?? null, overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
   }));
 }
 
@@ -72,10 +72,11 @@ export async function loadHistory(ids) {
   return out;
 }
 
-export async function addStore({ name, number, address, phone, controller, ownerId }) {
+export async function addStore({ name, number, address, phone, controller, elevation, ownerId }) {
+  const elev = elevation === "" || elevation == null ? null : Math.round(Number(elevation));
   const { data, error } = await supabase
     .from("stores")
-    .insert({ owner_id: ownerId || undefined, name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller })
+    .insert({ owner_id: ownerId || undefined, name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller, ...(Number.isFinite(elev) ? { elevation_ft: elev } : {}) })
     .select()
     .single();
   if (error) throw error;
@@ -86,6 +87,7 @@ export async function updateStore(id, f) {
   const { error } = await supabase.from("stores").update({
     name: (f.name || "").trim(), number: (f.number || "").trim(), address: (f.address || "").trim(),
     phone: (f.phone || "").trim(), controller: f.controller || "",
+    elevation_ft: f.elevation === "" || f.elevation == null || !Number.isFinite(Number(f.elevation)) ? null : Math.round(Number(f.elevation)),
   }).eq("id", id);
   if (error) throw error;
 }
@@ -248,4 +250,10 @@ export async function loadAudit(storeId, limit = 50) {
   const { data, error } = await q;
   if (error) throw error;
   return (data || []).map((a) => ({ id: a.id, at: new Date(a.at).getTime(), actorId: a.actor_id, storeId: a.store_id, summary: a.summary, action: a.action }));
+}
+
+// AI assistant allowance (shared by the whole team). Returns null if unavailable.
+export async function loadAiStatus() {
+  const { data, error } = await supabase.rpc("ai_status");
+  return error ? null : data;
 }

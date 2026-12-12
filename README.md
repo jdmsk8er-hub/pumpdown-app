@@ -1,7 +1,10 @@
-# Pumpdown Refrigeration — app
+# Pumpdown Refrigeration
 
-React + Vite project. Netlify builds it from this repo (`npm run build`, output in `dist`).
+React + Vite app, Supabase (auth + database), Netlify (hosting + AI function).
 
-Status: early build. Data does not save yet (no accounts/database), and the AI chat
-uses basic built-in answers until the server-side AI function is added.
-The page is set to noindex so search engines skip it until launch.
+## AI assistant setup (Netlify)
+Site configuration -> Environment variables -> add:
+- `ANTHROPIC_API_KEY` = your key from console.anthropic.com (keep it secret, never put it in the code)
+- optional `AI_MODEL` (default `claude-sonnet-5-5`)
+
+Then trigger a deploy. Until the key exists the chat falls back to basic answers.
