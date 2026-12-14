@@ -44,7 +44,7 @@ export async function loadStores() {
   const racksByStore = {};
   racks.forEach((x) => {
     (racksByStore[x.store_id] ||= []).push({
-      id: x.code, dbId: x.id, name: x.name || `Rack ${x.code}`, comps: x.comps || [], systems: x.systems || [],
+      id: x.code, dbId: x.id, refrigerant: x.refrigerant || "", name: x.name || `Rack ${x.code}`, comps: x.comps || [], systems: x.systems || [],
       suction: x.suction, condenser: x.condenser, cases: casesByRack[x.id] || [],
     });
   });
@@ -61,7 +61,6 @@ export async function loadStores() {
   return (sRes.data || []).map((x) => ({
     id: x.id, ownerId: x.owner_id, number: x.number, name: x.name, address: x.address, phone: x.phone,
     controller: x.controller || "",
-    elevation: x.elevation_ft ?? null,
     reports: repRes.error ? null : (repBy[x.id]?.reports ?? 0), lastReportAt: repBy[x.id]?.lastAt || null, overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
   }));
 }
@@ -77,11 +76,10 @@ export async function loadHistory(ids) {
   return out;
 }
 
-export async function addStore({ name, number, address, phone, controller, elevation, ownerId }) {
-  const elev = elevation === "" || elevation == null ? null : Math.round(Number(elevation));
+export async function addStore({ name, number, address, phone, controller, ownerId }) {
   const { data, error } = await supabase
     .from("stores")
-    .insert({ owner_id: ownerId || undefined, name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller, ...(Number.isFinite(elev) ? { elevation_ft: elev } : {}) })
+    .insert({ owner_id: ownerId || undefined, name: name.trim(), number: (number || "").trim(), address: (address || "").trim(), phone: (phone || "").trim(), controller })
     .select()
     .single();
   if (error) throw error;
@@ -92,7 +90,6 @@ export async function updateStore(id, f) {
   const { error } = await supabase.from("stores").update({
     name: (f.name || "").trim(), number: (f.number || "").trim(), address: (f.address || "").trim(),
     phone: (f.phone || "").trim(), ...(f.controller !== undefined ? { controller: f.controller || "" } : {}),
-    elevation_ft: f.elevation === "" || f.elevation == null || !Number.isFinite(Number(f.elevation)) ? null : Math.round(Number(f.elevation)),
   }).eq("id", id);
   if (error) throw error;
 }
@@ -219,7 +216,7 @@ export async function loadTeam() {
 export async function loadInvites() {
   const { data, error } = await supabase.from("invites").select("*").order("created_at", { ascending: false }).limit(100);
   if (error) throw error;
-  return (data || []).map((i) => ({ id: i.id, code: i.code, role: i.role, label: i.label, used: !!i.used_by, expired: new Date(i.expires_at) < new Date(), inviterId: i.inviter_id }));
+  return (data || []).map((i) => ({ id: i.id, code: i.code, role: i.role, label: i.label, used: !!i.used_by, expired: new Date(i.expires_at) < new Date(), inviterId: i.inviter_id, sentTo: i.sent_to || "" }));
 }
 
 export async function createInvite(role, label) {
@@ -263,25 +260,80 @@ export async function loadAiStatus() {
   return error ? null : data;
 }
 
-export async function setStoreElevation(id, ft) {
-  const { error } = await supabase.from("stores").update({ elevation_ft: Math.round(Number(ft)) }).eq("id", id);
-  if (error) throw error;
-}
-
-// Address -> elevation in feet, through our own server function. Returns a number or null (never throws).
-export async function lookupElevation(address) {
-  try {
-    const a = (address || "").trim();
-    if (a.length < 6) return null;
-    const { data: { session } } = await supabase.auth.getSession();
-    const res = await fetch("/api/elevation", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` }, body: JSON.stringify({ address: a }) });
-    const j = await res.json().catch(() => null);
-    return res.ok && j?.ok && Number.isFinite(Number(j.elevation_ft)) ? Number(j.elevation_ft) : null;
-  } catch (e) { return null; }
-}
-
 // Circuits used by the whole team vs the package limit (v7). Null if the migration isn't there yet.
 export async function loadCircuitStatus() {
   const { data, error } = await supabase.rpc("circuit_status");
   return error ? null : data;
+}
+
+export async function updateRack(id, f) {
+  const { error } = await supabase.from("racks").update({ refrigerant: (f.refrigerant || "").trim() || null }).eq("id", id);
+  if (error) throw error;
+}
+
+// ---- Updates: notes and photos on a case or RTU ----
+const PHOTO_BUCKET = "case-photos";
+
+async function shrinkPhoto(file) {
+  // phones take 4-12 MB photos; shrink to about 1600px JPEG (usually 200-500 KB) before uploading
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error("Couldn't read that photo. Try a JPG or PNG.")); i.src = url; });
+    const max = 1600, scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * scale)); c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((resolve) => c.toBlob(resolve, "image/jpeg", 0.82));
+    if (!blob) throw new Error("Couldn't prepare that photo.");
+    return blob;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+export async function loadUpdates(unitId) {
+  const { data, error } = await supabase.from("case_updates").select("*").eq("unit_id", unitId).order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  const rows = (data || []).map((u) => ({ id: u.id, storeId: u.store_id, authorId: u.author_id, body: u.body || "", photoPath: u.photo_path || null, at: new Date(u.created_at).getTime(), url: null }));
+  const paths = rows.map((r) => r.photoPath).filter(Boolean);
+  if (paths.length) {
+    const { data: signed } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, 3600);
+    const byPath = Object.fromEntries((signed || []).filter((x) => x?.signedUrl).map((x) => [x.path, x.signedUrl]));
+    rows.forEach((r) => { if (r.photoPath) r.url = byPath[r.photoPath] || null; });
+  }
+  return rows;
+}
+
+export async function addUpdate({ storeId, kind, unitId, body, file }) {
+  let path = null;
+  if (file) {
+    const blob = await shrinkPhoto(file);
+    path = `${storeId}/${unitId}/${crypto.randomUUID()}.jpg`;
+    const { error: ue } = await supabase.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
+    if (ue) throw new Error(ue.message || "Couldn't upload the photo.");
+  }
+  const { error } = await supabase.from("case_updates").insert({ store_id: storeId, unit_kind: kind, unit_id: unitId, body: (body || "").trim(), photo_path: path });
+  if (error) {
+    if (path) await supabase.storage.from(PHOTO_BUCKET).remove([path]);   // don't leave an orphan file behind
+    throw error;
+  }
+}
+
+export async function deleteUpdate(u) {
+  if (u.photoPath) {
+    const { error: re } = await supabase.storage.from(PHOTO_BUCKET).remove([u.photoPath]);   // file first, while the row still proves it's yours
+    if (re) throw re;
+  }
+  const { error } = await supabase.from("case_updates").delete().eq("id", u.id);
+  if (error) throw error;
+}
+
+// ---- Email an invite (server function; the email key never reaches the browser) ----
+export async function sendInviteEmail(code, email) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    const res = await fetch("/api/send-invite", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` }, body: JSON.stringify({ code, email }) });
+    const j = await res.json().catch(() => null);
+    if (res.ok && j?.ok) return { ok: true };
+    if (j?.error === "not_configured") return { ok: false, message: "Email sending isn't set up yet. Copy the link or text it instead." };
+    return { ok: false, message: j?.message || "Couldn't send that email. Copy the link and send it yourself." };
+  } catch (e) { return { ok: false, message: "Couldn't reach the server. Check your connection and try again." }; }
 }

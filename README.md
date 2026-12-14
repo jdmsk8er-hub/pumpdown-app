@@ -10,10 +10,17 @@ Site configuration -> Environment variables -> add:
 Then trigger a deploy. Until the key exists the chat falls back to basic answers.
 
 ## Database migrations (run in order in the Supabase SQL Editor)
-v3, v4, v5, v6, v7. Run a new migration BEFORE uploading the matching app version.
+v3, v4, v5, v6, v7, v8. Run a new migration BEFORE uploading the matching app version.
 v6 added controllers (no longer used by the app). v7 replaces its caps with circuit caps:
 200 circuits per location plus a pooled total per plan (600 / 1,800 / 6,000), and adds report counts.
 
-## Elevation from address
-`netlify/functions/elevation.mjs` (path /api/elevation): US Census geocoder (OpenStreetMap backup) then USGS elevation (Open-Meteo backup). No keys needed. Signed-in users only.
-Never re-run pumpdown-setup.sql once real customers exist.
+## Email invites (Netlify environment variable)
+`netlify/functions/send-invite.mjs` (path /api/send-invite) emails the invite link through Resend.
+Add `RESEND_API_KEY` (a Resend key with sending access; keep it secret, never in the code).
+Optional: `INVITE_FROM` (default "Pumpdown Refrigeration <no-reply@pumpdownrefrigeration.net>"), `APP_URL`.
+Without the key, the app says email isn't set up and the copy-link and text options still work.
+
+## Notes
+- v8 adds Updates (notes + photos per case/RTU; private `case-photos` storage bucket), refrigerant per rack, and invite send tracking.
+- Elevation is no longer stored; the assistant asks for it when a pressure calculation needs it.
+- The website link in the header is the SITE_URL constant at the top of src/App.jsx.

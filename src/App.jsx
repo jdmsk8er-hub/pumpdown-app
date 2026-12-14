@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { setStoreElevation, lookupElevation, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
+import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
@@ -76,6 +76,9 @@ function brain(qRaw, stores, alarms, msgs){
 }
 
 // What the assistant is allowed to see: a compact snapshot of this person's own locations (never other accounts).
+const SITE_URL = "https://pumpdownrefrigeration.net";   // the public website (waitlist for now); change this one line when the new site is ready
+const REFRIGERANTS = ["R-22","R-134a","R-404A","R-407A","R-407C","R-410A","R-448A","R-449A","R-507A","R-290","R-744","Other"];
+const rackRefrig = r => r.refrigerant || [...new Set((r.cases||[]).map(c=>c.refrig).filter(Boolean))][0] || "";
 const sysLabel = (rack, sys) => `${rack}${/^\d$/.test(String(sys))?"0"+sys:sys}`;
 const f1 = n => (Number.isFinite(+n) ? Math.round(+n*10)/10 : "?");
 function caseLine(c, full){
@@ -89,10 +92,10 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
   else L.push("The tech is on the home screen.");
   stores.forEach(s=>{
     const mine=s.ownerId===myId;
-    L.push(`\nLOCATION ${s.name}${s.number?` ${s.number}`:""} | controller: ${s.controller||"unknown"} | elevation: ${s.elevation!=null?s.elevation+" ft":"NOT SET (ask or state your assumption)"}${s.reports!=null?` | reports imported (30 days): ${s.reports}${s.reports<=1?" (too little history to call a trend; say so)":""}`:""}${mine?"":` | maintained by ${nameOf(s.ownerId)}`}`);
+    L.push(`\nLOCATION ${s.name}${s.number?` ${s.number}`:""} | controller: ${s.controller||"unknown"}${s.reports!=null?` | reports imported (30 days): ${s.reports}${s.reports<=1?" (too little history to call a trend; say so)":""}`:""}${mine?"":` | maintained by ${nameOf(s.ownerId)}`}`);
     let shown=0;
     (s.racks||[]).forEach(r=>{
-      const refs=[...new Set(r.cases.map(c=>c.refrig).filter(Boolean))].join("/")||"refrigerant unknown";
+      const refs=r.refrigerant||[...new Set(r.cases.map(c=>c.refrig).filter(Boolean))].join("/")||"refrigerant unknown";
       const bad=r.cases.filter(c=>c.status!=="ok");
       L.push(`  Rack ${r.id}: ${refs}; suction ${r.suction??"?"}; condenser ${r.condenser??"?"}; ${r.cases.length} cases, ${bad.filter(c=>c.status==="crit").length} critical, ${bad.filter(c=>c.status==="warn").length} warning`);
       bad.sort((p,q)=>(p.status==="crit"?0:1)-(q.status==="crit"?0:1)).forEach(c=>{ if(shown<14){ shown++; L.push(`    ${caseLine(c,false)}${c.remark&&!String(c.remark).startsWith("No analysis")?` [${c.remark}]`:""}`); } });
@@ -168,7 +171,7 @@ const badge=col=>({ fontFamily:F, fontWeight:700, fontSize:9, letterSpacing:.8, 
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
 export default function App({ profile, onSignOut, refreshProfile }){
-  const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.plan?(planById(profile.plan)?.name+" package"):((ROLE_LABEL[profile?.role]||"Technician")+" · team member"), initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title]);
+  const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.plan?(planById(profile.plan)?.name+" package"):((ROLE_LABEL[profile?.role]||"Technician")+" · team member"), initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title,profile?.plan,profile?.role]);
   const [techs,setTechs]=useState([]);
   const [stores,setStores]=useState([]);
   const [alarms,setAlarms]=useState([]);
@@ -193,18 +196,18 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [newStore,setNewStore]=useState({number:"",name:"",address:"",phone:""});
   const [newPart,setNewPart]=useState({part:"",qty:"1"});
   const [loading,setLoading]=useState(true); const [loadErr,setLoadErr]=useState("");
-  const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
+  const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
   const [confirmDel,setConfirmDel]=useState(false);
   const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
-  const [circuit,setCircuit]=useState(null); const [locNote,setLocNote]=useState(""); const [elevBusy,setElevBusy]=useState(false); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
-  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false);
+  const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
+  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState("");
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
   const [aiOpen,setAiOpen]=useState(false);
-  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps for your location's elevation. I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
+  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps (I'll ask for the site's elevation when I need it). I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
   const [chatIn,setChatIn]=useState("");
   const [thinking,setThinking]=useState(false); const [aiStatus,setAiStatus]=useState(null);
 
@@ -259,7 +262,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   useEffect(()=>{ if(node.screen!=="case"||!aRack) return; const ids=aRack.cases.map(c=>c.dbId).filter(id=>!(id in histories)); if(!ids.length) return; let live=true; loadHistory(ids).then(h=>{ if(live) setHistories(p=>({...p,...h})); }).catch(()=>{}); return ()=>{ live=false; }; },[node.screen,node.storeId,node.rackId,stores]);
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
-  useEffect(()=>{ setLocNote(""); },[node.screen,node.storeId]);
+  useEffect(()=>{ setRackEdit(false); },[node.screen,node.storeId,node.rackId]);
   useEffect(()=>{ setMatePick([]); setCompare(false); },[node.caseId,node.rackId]);
   useEffect(()=>{ if(node.screen==="team") loadInvites().then(setInvites).catch(()=>{}); if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
@@ -268,9 +271,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const submitLoc=async()=>{
     if(!newLoc.name.trim()){ setLocErr("Give the location a name."); return; }
     setLocErr(""); setLocBusy(true);
-    try{ const row=await addStore({ ...newLoc, elevation:"", ownerId:node.ownerId });
-      if((newLoc.address||"").trim().length>=6){ const ft=await lookupElevation(newLoc.address); if(ft!=null){ try{ await setStoreElevation(row.id,ft); setLocNote(`Elevation set to ${ft.toLocaleString()} ft from the address.`); }catch(e){} } else setLocNote("Couldn't work out the elevation from that address. Tap Edit to type it in."); }
-      await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
+    try{ const row=await addStore({ ...newLoc, ownerId:node.ownerId });
+      await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
     catch(e){ setLocErr(e.message||"Couldn't add that location."); }
     setLocBusy(false);
   };
@@ -291,19 +293,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const startImport=f=>{ setImpTarget(aStore.id); setImpMsg(""); setImp(null); setImpText(""); setImpInfo({}); setAlarmRows(null); setEditStore(false); if(f&&acked) onFile(f); go({screen:"connect"}); };
   const saveStoreEdit=async()=>{
     if(!(storeForm.name||"").trim()) return;
-    const form={...storeForm}; const addr=(form.address||"").trim();
-    const addrChanged=addr!==(aStore.address||"").trim(); const elevTouched=String(form.elevation??"")!==String(aStore.elevation??"");
-    let note="";
-    setElevBusy(true);
-    try{
-      if(addr && (form.elevation===""||form.elevation==null||(addrChanged&&!elevTouched))){
-        const ft=await lookupElevation(addr);
-        if(ft!=null){ form.elevation=ft; note=`Elevation set to ${ft.toLocaleString()} ft from the address.`; }
-        else note="Couldn't work out the elevation from that address. You can type it in.";
-      }
-      await updateStore(aStore.id,form); setEditStore(false); setLocNote(note); await reload();
-    }catch(e){ alert(e.message||"Couldn't save."); }
-    setElevBusy(false);
+    setSaveBusy(true);
+    try{ await updateStore(aStore.id,storeForm); setEditStore(false); await reload(); }
+    catch(e){ alert(e.message||"Couldn't save."); }
+    setSaveBusy(false);
   };
   const onAlarmFile=async f=>{
     if(!f) return; setImpMsg(""); setAlarmRows(null);
@@ -333,49 +326,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         : <div key={k}><label style={lbl}>{k}</label><input defaultValue={v} style={inp}/></div>)}
     </div>
   );
-  const partsBlock = unit => {
-    const p=unit.parts||{};
-    return (
-      <div>
-        {PCATS.map(([k,label])=>{ const rows=p[k]||[]; if(rows.length===0&&editMode!=="edit") return null;
-          return (
-            <div key={k} style={{ marginBottom:13 }}>
-              <div style={{ fontFamily:F, fontWeight:600, fontSize:11, letterSpacing:1.2, color:P.cyan, marginBottom:6 }}>{label.toUpperCase()}</div>
-              {rows.length===0 && <div style={{ fontSize:12.5, color:P.pewter }}>None on file</div>}
-              {rows.map((r,i)=>(
-                <div key={i} style={{ display:"flex", alignItems:"center", gap:10, padding:"7px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:6 }}>
-                  <span style={{ fontFamily:FM, color:P.magenta, fontWeight:700, fontSize:13 }}>{r.qty}×</span>
-                  <span style={{ flex:1, fontSize:13, color:P.frost }}>{r.spec}</span>
-                  {editMode==="edit" && <button onClick={()=>removePart(k,i)} style={{ background:"none", border:`1px solid ${P.line}`, color:P.crit, borderRadius:8, cursor:"pointer", padding:"2px 9px", fontFamily:F }}>remove</button>}
-                </div>
-              ))}
-            </div>
-          ); })}
-        {editMode==="edit" && (
-          <div style={{ borderTop:`1px solid ${P.line}`, marginTop:6, paddingTop:12, display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
-            <div style={{ flex:"1 1 110px" }}><label style={lbl}>Category</label>
-              <select value={partForm.cat} onChange={e=>setPartForm(f=>({...f,cat:e.target.value}))} style={{ ...inp, appearance:"auto" }}>{PCATS.map(([k,label])=><option key={k} value={k} style={OPT}>{label}</option>)}</select></div>
-            <div style={{ flex:"3 1 160px" }}><label style={lbl}>Part / spec</label><input value={partForm.spec} onChange={e=>setPartForm(f=>({...f,spec:e.target.value}))} placeholder="e.g. BX-48 V-belt" style={inp}/></div>
-            <div style={{ flex:"1 1 60px" }}><label style={lbl}>Qty</label><input value={partForm.qty} onChange={e=>setPartForm(f=>({...f,qty:e.target.value}))} style={inp}/></div>
-            <button onClick={()=>addPart(partForm.cat,partForm.spec,partForm.qty)} style={{ ...primary, height:38 }}>Add</button>
-          </div>
-        )}
-      </div>
-    );
-  };
-  const albumBlock = unit => (
-    <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(104px,1fr))", gap:9 }}>
-      {(unit.photos||[]).map((ph,i)=>(
-        <div key={i} className="glow" style={{ borderRadius:R, overflow:"hidden", border:`1px solid ${P.line}`, cursor:"pointer", aspectRatio:"1", position:"relative", background:`linear-gradient(135deg, ${[P.blue,P.violet,P.magenta,P.cyan][i%4]}55, ${P.panel} 70%)` }}>
-          <div style={{ position:"absolute", left:0, right:0, bottom:0, padding:"5px 7px", background:"linear-gradient(180deg, transparent, #000a)", fontSize:10 }}><div style={{ color:P.frost, fontWeight:600 }}>{ph.cap}</div><div style={{ color:P.dim, fontFamily:FM }}>{ph.who} · {ph.date}</div></div>
-        </div>
-      ))}
-      <button className="glow" style={{ aspectRatio:"1", borderRadius:R, border:`1px dashed ${P.lineLt}`, background:"transparent", color:P.dim, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:4, fontFamily:F, fontSize:12 }}><span style={{ fontSize:20, color:P.violet }}>+</span> Add photo <span style={{ fontSize:9, color:P.pewter }}>COMING SOON</span></button>
-    </div>
-  );
   const unitTabBar = () => (
     <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:14 }}>
-      {["overview","parts","album"].map(t=><button key={t} onClick={()=>setUnitTab(t)} style={seg(unitTab===t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
+      {["overview","updates"].map(t=><button key={t} onClick={()=>setUnitTab(t)} style={seg(unitTab===t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
     </div>
   );
   const editToggle = ()=><button onClick={()=>setEditMode(m=>m==="edit"?"view":"edit")} style={seg(editMode==="edit",P.magenta)}>{editMode==="edit"?"Done":"Edit"}</button>;
@@ -460,29 +413,22 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Store = () => (
     <Wrap>
-      <Crumb path={[aStore.name]} onBack={back} right={<button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0], elevation:aStore.elevation??"" }); setEditStore(v=>!v); }} style={seg(editStore,P.magenta)}>{editStore?"Close":"Edit"}</button>}/>
+      <Crumb path={[aStore.name]} onBack={back} right={<button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0] }); setEditStore(v=>!v); }} style={seg(editStore,P.magenta)}>{editStore?"Close":"Edit"}</button>}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:.5, color:P.frost }}>{aStore.name} <span style={{ color:P.dim, fontSize:14 }}>{aStore.number}</span></div>
         <div style={{ fontSize:12.5, color:P.dim, marginTop:4 }}>{aStore.address}</div>
         {aStore.phone && <div style={{ fontSize:12.5, color:P.cyan, marginTop:2 }}>{aStore.phone}</div>}
         {aStore.controller && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>Controller: <span style={{ color:P.frost }}>{aStore.controller}</span></div>}
-        <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{aStore.elevation!=null?<>Elevation: <span style={{ color:P.frost }}>{Number(aStore.elevation).toLocaleString()} ft</span></>:<span style={{ color:P.amber }}>Elevation not set. Add an address in Edit and I'll work it out, or type it in.</span>}</div>
+        {(()=>{ const refs=[...new Set((aStore.racks||[]).map(rackRefrig).filter(Boolean))]; return refs.length>0 && <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>Refrigerant: <span style={{ color:P.frost }}>{refs.join(" · ")}</span></div>; })()}
         {(()=>{ const n=(aStore.racks||[]).reduce((a,r)=>a+r.cases.length,0); return n>0 && <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>Circuits: <span style={{ color:n>=180?P.amber:P.frost }}>{n} of 200</span></div>; })()}
         {aStore.ownerId!==profile.id && <div style={{ fontSize:12, color:P.cyan, marginTop:6 }}>Maintained by {nameOf(aStore.ownerId)} · {roleOfId(aStore.ownerId)}</div>}
       </div>
-      {locNote && <div style={{ fontSize:12.5, color:P.cyan, margin:"-4px 2px 14px" }}>{locNote}</div>}
       {editStore && <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ display:"grid", gap:11 }}>
           <div><label style={lbl}>Name</label><input style={inp} value={storeForm.name||""} onChange={e=>setStoreForm(f=>({...f,name:e.target.value}))}/></div>
           <div><label style={lbl}>Location #</label><input style={inp} value={storeForm.number||""} onChange={e=>setStoreForm(f=>({...f,number:e.target.value}))}/></div>
           <div><label style={lbl}>Address</label><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
           <div><label style={lbl}>Phone</label><input style={inp} value={storeForm.phone||""} onChange={e=>setStoreForm(f=>({...f,phone:e.target.value}))}/></div>
-          <div><label style={lbl}>Elevation in feet</label>
-            <div style={{ display:"flex", gap:8 }}>
-              <input style={inp} inputMode="numeric" value={storeForm.elevation??""} onChange={e=>setStoreForm(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="Filled in from the address"/>
-              <button disabled={elevBusy||(storeForm.address||"").trim().length<6} onClick={async()=>{ setElevBusy(true); const ft=await lookupElevation(storeForm.address); setElevBusy(false); if(ft!=null) setStoreForm(f=>({...f,elevation:ft})); else setLocNote("Couldn't work out the elevation from that address. You can type it in."); }} style={{ ...ghost, whiteSpace:"nowrap", opacity:(elevBusy||(storeForm.address||"").trim().length<6)?.5:1 }}>{elevBusy?"Looking…":"From address"}</button>
-            </div>
-            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>Leave it blank and I'll look it up from the address when you save.</div></div>
           <div><label style={lbl}>Controller / system manager</label>
             <select style={{ ...inp, appearance:"auto" }} value={storeForm.controller||""} onChange={e=>setStoreForm(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           <div><label style={lbl}>Import a report</label>
@@ -493,7 +439,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 </label>
               : <button onClick={()=>startImport(null)} style={{ ...primary, width:"100%" }}>Import a report</button>}
             <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>{acked?"You'll see a preview before anything is saved. Alarm history files go through Import data in the menu.":"You'll confirm you're allowed to use the data once, then choose your file."}</div></div>
-          <div style={{ display:"flex", gap:9 }}><button onClick={()=>setEditStore(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button disabled={elevBusy} onClick={saveStoreEdit} style={{ ...primary, flex:2, opacity:elevBusy?.6:1 }}>{elevBusy?"Saving…":"Save"}</button></div>
+          <div style={{ display:"flex", gap:9 }}><button onClick={()=>setEditStore(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button disabled={saveBusy} onClick={saveStoreEdit} style={{ ...primary, flex:2, opacity:saveBusy?.6:1 }}>{saveBusy?"Saving…":"Save"}</button></div>
         </div>
       </div>}
       {(()=>{
@@ -623,8 +569,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ display:"grid", gap:12 }}>
           <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
           <div><label style={lbl}>Location # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
-          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/>
-            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>With an address, I work out the elevation for you so gauge pressures are corrected for altitude.</div></div>
+          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
           <div><label style={lbl}>Controller / system manager</label>
             <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
@@ -641,7 +586,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       setPlanMsg(""); setPlanBusy(p.id);
       const { error }=await supabase.rpc("start_beta_trial",{ chosen:p.id });
       if(error){ setPlanMsg(error.message); setPlanBusy(""); return; }
-      await refreshProfile?.(); setPlanBusy(""); back();
+      await refreshProfile?.(); await reload(); setPlanBusy(""); back();
     };
     return (
       <Wrap>
@@ -668,7 +613,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const link=c=>`${window.location.origin}/?invite=${c}`;
     const make=async(role)=>{
       setInvMsg(""); setInvBusy(role); setCopied(false);
-      try{ const code=await createInvite(role,invLabel); setFreshInvite({ code, role }); setInvLabel(""); setInvites(await loadInvites()); }
+      try{ const code=await createInvite(role,invLabel); setFreshInvite({ code, role }); setInvEmail(""); setInvPhone(""); setInvSendMsg(""); setInvLabel(""); setInvites(await loadInvites()); }
       catch(e){ setInvMsg(e.message||"Couldn't create the invite."); }
       setInvBusy("");
     };
@@ -690,6 +635,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.dim, border:`1px dashed ${P.lineLt}` }}>?</div>
         <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{i.label||"Invited"}</div>
         <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[i.role]}</div>
+        {i.sentTo && <div style={{ fontSize:10.5, color:P.pewter, wordBreak:"break-all" }}>Sent to {i.sentTo}</div>}
         <div style={{ flex:1 }}/>{chip("PENDING",P.amber)}
         <button onClick={async()=>{ try{ await revokeInvite(i.code); setInvites(await loadInvites()); }catch(e){} }} style={{ background:"none", border:"none", color:P.dim, fontSize:11, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Cancel invite</button>
       </div>);
@@ -715,11 +661,31 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {canSup && <button disabled={!!invBusy} onClick={()=>make("supervisor")} style={{ ...ghost, opacity:invBusy?.6:1 }}>{invBusy==="supervisor"?"Creating…":"+ Invite supervisor"}</button>}
           </div>
           {invMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{invMsg}</div>}
-          {freshInvite && <div style={{ marginTop:14, padding:12, background:"#0A0818", border:`1px solid ${P.cyan}55`, borderRadius:RB }}>
-            <div style={{ fontSize:12, color:P.dim, marginBottom:6 }}>Send this link to your new {freshInvite.role}. It works once and expires in 7 days.</div>
-            <div style={{ fontFamily:FM, fontSize:12.5, color:P.cyan, wordBreak:"break-all" }}>{link(freshInvite.code)}</div>
-            <button onClick={async()=>{ try{ await navigator.clipboard.writeText(link(freshInvite.code)); setCopied(true); }catch(e){ setCopied(false); } }} style={{ ...seg(true), marginTop:10 }}>{copied?"Copied ✓":"Copy link"}</button>
-          </div>}
+          {freshInvite && (()=>{ const L=link(freshInvite.code);
+            const msg=`${profile?.username||"Your teammate"} invited you to Pumpdown Refrigeration. Create your account here: ${L}`;
+            const phone=invPhone.replace(/[^\d+]/g,"");
+            const ios=/iPhone|iPad|iPod/i.test(navigator.userAgent||"");
+            const smsHref=`sms:${phone}${ios?"&":"?"}body=${encodeURIComponent(msg)}`;
+            const sendMail=async()=>{ setInvSend("email"); setInvSendMsg(""); const r=await sendInviteEmail(freshInvite.code,invEmail); setInvSend(""); if(r.ok){ setInvSendMsg(`Sent to ${invEmail.trim()} ✓`); setInvEmail(""); try{ setInvites(await loadInvites()); }catch(e){} } else setInvSendMsg(r.message); };
+            return <div style={{ marginTop:14, padding:12, background:"#0A0818", border:`1px solid ${P.cyan}55`, borderRadius:RB }}>
+              <div style={{ fontSize:12, color:P.dim, marginBottom:10 }}>Invite ready for your new {freshInvite.role}. The link works once and expires in 7 days. Send it however you like:</div>
+              <label style={lbl}>Email it</label>
+              <div style={{ display:"flex", gap:8, marginBottom:10 }}>
+                <input style={inp} type="email" inputMode="email" autoCapitalize="none" value={invEmail} onChange={e=>{ setInvEmail(e.target.value); setInvSendMsg(""); }} placeholder="name@example.com"/>
+                <button disabled={invSend==="email"||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(invEmail.trim())} onClick={sendMail} style={{ ...primary, whiteSpace:"nowrap", opacity:(invSend==="email"||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(invEmail.trim()))?.5:1 }}>{invSend==="email"?"Sending…":"Send"}</button>
+              </div>
+              <label style={lbl}>Text it</label>
+              <div style={{ display:"flex", gap:8, marginBottom:10 }}>
+                <input style={inp} type="tel" inputMode="tel" value={invPhone} onChange={e=>setInvPhone(e.target.value)} placeholder="Phone number (optional)"/>
+                <a href={smsHref} style={{ ...primary, textDecoration:"none", whiteSpace:"nowrap", display:"inline-flex", alignItems:"center" }}>Open texts</a>
+              </div>
+              {invSendMsg && <div style={{ fontSize:12.5, color:invSendMsg.startsWith("Sent")?P.green:P.amber, marginBottom:10 }}>{invSendMsg}</div>}
+              <div style={{ fontFamily:FM, fontSize:12, color:P.cyan, wordBreak:"break-all", marginBottom:8 }}>{L}</div>
+              <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                <button onClick={async()=>{ try{ await navigator.clipboard.writeText(L); setCopied(true); }catch(e){ setCopied(false); } }} style={seg(true)}>{copied?"Copied ✓":"Copy link"}</button>
+                {typeof navigator!=="undefined" && navigator.share && <button onClick={()=>{ navigator.share({ title:"Pumpdown Refrigeration invite", text:msg, url:L }).catch(()=>{}); }} style={seg(false)}>Share…</button>}
+              </div>
+            </div>; })()}
         </div>
       </Wrap>
     );
@@ -768,9 +734,19 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Rack = () => (
     <Wrap>
-      <Crumb path={[aStore.name, aRack.name]} onBack={back}/>
+      <Crumb path={[aStore.name, aRack.name]} onBack={back} right={<button onClick={()=>{ setRackRef(aRack.refrigerant||rackRefrig(aRack)||""); setRackEdit(v=>!v); }} style={seg(rackEdit,P.magenta)}>{rackEdit?"Close":"Edit"}</button>}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:19, color:P.frost, letterSpacing:.5 }}>{aRack.name}</div>
+        <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{rackRefrig(aRack)?<>Refrigerant: <span style={{ color:P.frost }}>{rackRefrig(aRack)}</span></>:<span style={{ color:P.amber }}>Refrigerant not set. Tap Edit to choose it.</span>}</div>
+        {rackEdit && <div style={{ marginTop:12, display:"grid", gap:10 }}>
+          <div><label style={lbl}>Refrigerant in this rack</label>
+            <select style={{ ...inp, appearance:"auto" }} value={rackRef} onChange={e=>setRackRef(e.target.value)}>
+              <option value="" style={OPT}>Not set</option>
+              {REFRIGERANTS.map(r=><option key={r} value={r} style={OPT}>{r==="R-744"?"R-744 (CO2)":r}</option>)}
+            </select>
+            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>Set it per rack, since a location can run more than one. It shows on the location page and the assistant uses it for pressure math.</div></div>
+          <div style={{ display:"flex", gap:9 }}><button onClick={()=>setRackEdit(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button disabled={saveBusy} onClick={async()=>{ setSaveBusy(true); try{ await updateRack(aRack.dbId,{ refrigerant:rackRef }); setRackEdit(false); await reload(); }catch(e){ alert(e.message||"Couldn't save."); } setSaveBusy(false); }} style={{ ...primary, flex:2, opacity:saveBusy?.6:1 }}>{saveBusy?"Saving…":"Save"}</button></div>
+        </div>}
         {aRack.systems.length>0 && <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>Controls {aRack.systems.join(" · ")}</div>}
         <div style={{ display:"flex", gap:8, marginTop:12, flexWrap:"wrap" }}>
           {aRack.comps.map(cp=>(
@@ -883,8 +859,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>{ setEditVals({}); setEditMode("view"); }} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ try{ await updateCase(aCase.dbId,{ model:editVals.model??aCase.model, serial:editVals.serial??aCase.serial, refrig:editVals.refrig??aCase.refrig, pmDate:editVals.pmDate??(aCase.pmDate==="—"?"":aCase.pmDate) }); await reload(); setEditVals({}); setEditMode("view"); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>}
           </div>
         </>}
-        {unitTab==="parts" && <div style={{ ...card, padding:15 }}>{partsBlock(aCase)}</div>}
-        {unitTab==="album" && <div style={{ ...card, padding:15 }}>{albumBlock(aCase)}</div>}
+        {unitTab==="updates" && <UpdatesPanel storeId={aStore.id} kind="case" unitId={aCase.dbId} nameOf={nameOf} myId={profile.id}/>}
       </Wrap>
     );
   };
@@ -904,8 +879,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>setEditMode("view")} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={()=>setEditMode("view")} style={{ ...primary, flex:2 }}>Save</button></div>}
         </div>
       </>}
-      {unitTab==="parts" && <div style={{ ...card, padding:15 }}>{partsBlock(aRtu)}</div>}
-      {unitTab==="album" && <div style={{ ...card, padding:15 }}>{albumBlock(aRtu)}</div>}
+      {unitTab==="updates" && <UpdatesPanel storeId={aStore.id} kind="rtu" unitId={aRtu.dbId} nameOf={nameOf} myId={profile.id}/>}
     </Wrap>
   );
 
@@ -1133,7 +1107,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ position:"sticky", top:0, zIndex:20, height:54, display:"flex", alignItems:"center", justifyContent:"space-between", padding:"0 14px", background:"rgba(10,8,22,.72)", backdropFilter:"blur(12px)", borderBottom:`1px solid ${P.line}` }}>
           <div style={{ position:"absolute", left:0, right:0, top:0, height:2, background:`linear-gradient(90deg, ${P.blue}, ${P.violet}, ${P.magenta})` }}/>
           <button onClick={()=>setDrawer(true)} style={{ background:"none", border:"none", cursor:"pointer", padding:8, display:"flex", flexDirection:"column", gap:4 }}>{[0,1,2].map(i=><div key={i} style={{ width:20, height:2, background:P.dim, borderRadius:2 }}/>)}</button>
-          <div onClick={goHome} style={{ cursor:"pointer", fontFamily:F, fontWeight:600, fontSize:15, letterSpacing:2 }}><span style={{ color:P.frost }}>PUMP</span><span style={{ color:P.magenta }}>DOWN</span></div>
+          <a href={SITE_URL} target="_blank" rel="noopener noreferrer" aria-label="Pumpdown Refrigeration website" style={{ textDecoration:"none", cursor:"pointer", fontFamily:F, fontWeight:600, fontSize:15, letterSpacing:2 }}><span style={{ color:P.frost }}>PUMP</span><span style={{ color:P.magenta }}>DOWN</span></a>
           <button onClick={()=>go({screen:"notifications"})} style={{ background:"none", border:"none", cursor:"pointer", position:"relative", padding:8 }}>
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke={P.dim} strokeWidth="2" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             {unread>0 && <span style={{ position:"absolute", top:3, right:3, background:P.magenta, color:"#fff", borderRadius:"50%", width:16, height:16, fontSize:9, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, boxShadow:`0 0 8px ${P.magenta}` }}>{unread}</span>}
@@ -1230,6 +1204,61 @@ export default function App({ profile, onSignOut, refreshProfile }){
 }
 
 function Wrap({ children }){ return <div style={{ maxWidth:860, margin:"0 auto", padding:"14px 14px 48px" }}>{children}</div>; }
+
+// Notes and photos on one case or RTU. Anyone on the team can read and add; only the author can delete.
+function UpdatesPanel({ storeId, kind, unitId, nameOf, myId }){
+  const [list,setList]=useState(null); const [err,setErr]=useState(""); const [mode,setMode]=useState(""); const [text,setText]=useState("");
+  const [file,setFile]=useState(null); const [preview,setPreview]=useState(""); const [busy,setBusy]=useState(false); const [big,setBig]=useState(null);
+  const load=async()=>{ try{ setList(await loadUpdates(unitId)); setErr(""); }catch(e){ setList([]); setErr(e.message||"Couldn't load updates."); } };
+  useEffect(()=>{ setList(null); setMode(""); setText(""); setFile(null); setPreview(""); if(unitId) load(); },[unitId]);
+  useEffect(()=>()=>{ if(preview) URL.revokeObjectURL(preview); },[preview]);
+  const pick=f=>{ if(!f) return; if(preview) URL.revokeObjectURL(preview); setFile(f); setPreview(URL.createObjectURL(f)); setMode("photo"); setErr(""); };
+  const reset=()=>{ if(preview) URL.revokeObjectURL(preview); setMode(""); setText(""); setFile(null); setPreview(""); setErr(""); };
+  const post=async()=>{
+    if(busy) return; if(mode==="note"&&!text.trim()){ setErr("Type a note first."); return; } if(mode==="photo"&&!file){ setErr("Choose a photo first."); return; }
+    setBusy(true); setErr("");
+    try{ await addUpdate({ storeId, kind, unitId, body:text, file:mode==="photo"?file:null }); reset(); await load(); }
+    catch(e){ setErr(e.message||"Couldn't post that."); }
+    setBusy(false);
+  };
+  const del=async u=>{ if(!window.confirm(u.photoPath?"Delete this photo?":"Delete this note?")) return; try{ await deleteUpdate(u); await load(); }catch(e){ setErr(e.message||"Couldn't delete that."); } };
+  const when=t=>new Date(t).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+  return (
+    <div>
+      <div style={{ display:"flex", gap:8, marginBottom:12, flexWrap:"wrap" }}>
+        <button onClick={()=>{ setMode(m=>m==="note"?"":"note"); setErr(""); }} style={mode==="note"?seg(true,P.magenta):primary}>Add a note</button>
+        <label style={{ ...(mode==="photo"?seg(true,P.magenta):primary), display:"inline-block", cursor:"pointer" }}>Add a photo
+          <input type="file" accept="image/*" onChange={e=>{ pick(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+        </label>
+      </div>
+      {mode!=="" && <div style={{ ...card, padding:14, marginBottom:12 }}>
+        {mode==="photo" && preview && <img src={preview} alt="Preview" style={{ width:"100%", maxHeight:260, objectFit:"contain", borderRadius:RB, background:"#0A0818", marginBottom:10 }}/>}
+        <textarea value={text} onChange={e=>setText(e.target.value)} maxLength={2000} placeholder={mode==="photo"?"Add a caption (optional)":"What did you find, do or change?"} style={{ ...inp, height:mode==="photo"?60:90, resize:"vertical", fontFamily:FB }}/>
+        {err && <div style={{ color:P.crit, fontSize:13, marginTop:8 }}>{err}</div>}
+        <div style={{ display:"flex", gap:9, marginTop:10 }}>
+          <button onClick={reset} style={{ ...ghost, flex:1 }}>Cancel</button>
+          <button onClick={post} disabled={busy} style={{ ...primary, flex:2, opacity:busy?.6:1 }}>{busy?(mode==="photo"?"Uploading…":"Posting…"):"Post"}</button>
+        </div>
+      </div>}
+      {mode==="" && err && <div style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{err}</div>}
+      {list===null && <div style={{ color:P.dim, fontSize:13 }}>Loading…</div>}
+      {list && list.length===0 && !err && <div style={{ ...card, padding:"22px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>No updates yet. Add a note or a photo so the next tech knows what happened here.</div>}
+      {(list||[]).map(u=>(
+        <div key={u.id} style={{ ...card, padding:13, marginBottom:10 }}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", fontSize:11.5, color:P.dim }}>
+            <span><span style={{ color:u.authorId===myId?P.cyan:P.pink }}>{u.authorId===myId?"You":nameOf(u.authorId)}</span> · {when(u.at)}</span>
+            {u.authorId===myId && <button onClick={()=>del(u)} style={{ background:"none", border:"none", color:P.dim, cursor:"pointer", fontSize:11.5 }}>Delete</button>}
+          </div>
+          {u.photoPath && (u.url
+            ? <img src={u.url} alt="Update photo" onClick={()=>setBig(u.url)} style={{ width:"100%", maxHeight:300, objectFit:"cover", borderRadius:RB, marginTop:8, cursor:"zoom-in" }}/>
+            : <div style={{ marginTop:8, padding:"22px 0", textAlign:"center", color:P.dim, fontSize:12.5, background:"#0A0818", borderRadius:RB }}>Photo unavailable</div>)}
+          {u.body && <div style={{ fontSize:13.5, color:P.frost, marginTop:8, whiteSpace:"pre-line", lineHeight:1.5 }}>{u.body}</div>}
+        </div>))}
+      {big && <div onClick={()=>setBig(null)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.92)", zIndex:90, display:"flex", alignItems:"center", justifyContent:"center", padding:14, cursor:"zoom-out" }}><img src={big} alt="Update photo" style={{ maxWidth:"100%", maxHeight:"100%", borderRadius:RB }}/></div>}
+    </div>
+  );
+}
+
 function Crumb({ path, onBack, right }){ return (
   <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:14 }}>
     <button onClick={onBack} aria-label="Back" style={{ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"6px 11px", cursor:"pointer", fontFamily:F, flexShrink:0 }}>←</button>
