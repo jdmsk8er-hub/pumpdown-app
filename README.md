@@ -10,6 +10,10 @@ Site configuration -> Environment variables -> add:
 Then trigger a deploy. Until the key exists the chat falls back to basic answers.
 
 ## Database migrations (run in order in the Supabase SQL Editor)
-v3, v4, v5, v6. Run a new migration BEFORE uploading the matching app version.
-v6 adds controllers (max 5 per location) and a 12-rack cap per location.
+v3, v4, v5, v6, v7. Run a new migration BEFORE uploading the matching app version.
+v6 added controllers (no longer used by the app). v7 replaces its caps with circuit caps:
+200 circuits per location plus a pooled total per plan (600 / 1,800 / 6,000), and adds report counts.
+
+## Elevation from address
+`netlify/functions/elevation.mjs` (path /api/elevation): US Census geocoder (OpenStreetMap backup) then USGS elevation (Open-Meteo backup). No keys needed. Signed-in users only.
 Never re-run pumpdown-setup.sql once real customers exist.

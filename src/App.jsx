@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { addController, updateController, deleteController, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
+import { setStoreElevation, lookupElevation, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
@@ -76,6 +76,7 @@ function brain(qRaw, stores, alarms, msgs){
 }
 
 // What the assistant is allowed to see: a compact snapshot of this person's own locations (never other accounts).
+const sysLabel = (rack, sys) => `${rack}${/^\d$/.test(String(sys))?"0"+sys:sys}`;
 const f1 = n => (Number.isFinite(+n) ? Math.round(+n*10)/10 : "?");
 function caseLine(c, full){
   return `${c.id} ${c.name}: ${f1(c.cur)}F, setpoint ${f1(c.target)}F, ${c.status}${c.defrost==="On"?", IN DEFROST":""}${c.refrig?`, ${c.refrig}`:""}${c.ctrlModel?`, ctrl ${c.ctrlModel}`:""}${full&&c.model?`, model ${c.model}`:""}${full&&c.serial?`, serial ${c.serial}`:""}${full&&c.pmDate&&c.pmDate!=="—"?`, last PM ${c.pmDate}`:""}`;
@@ -88,13 +89,12 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
   else L.push("The tech is on the home screen.");
   stores.forEach(s=>{
     const mine=s.ownerId===myId;
-    L.push(`\nLOCATION ${s.name}${s.number?` ${s.number}`:""} | controllers: ${(s.controllers||[]).length?(s.controllers||[]).map(c=>`${c.name}${c.model?` (${c.model})`:""}`).join("; "):(s.controller||"unknown")} | elevation: ${s.elevation!=null?s.elevation+" ft":"NOT SET (ask or state your assumption)"}${mine?"":` | maintained by ${nameOf(s.ownerId)}`}`);
+    L.push(`\nLOCATION ${s.name}${s.number?` ${s.number}`:""} | controller: ${s.controller||"unknown"} | elevation: ${s.elevation!=null?s.elevation+" ft":"NOT SET (ask or state your assumption)"}${s.reports!=null?` | reports imported (30 days): ${s.reports}${s.reports<=1?" (too little history to call a trend; say so)":""}`:""}${mine?"":` | maintained by ${nameOf(s.ownerId)}`}`);
     let shown=0;
     (s.racks||[]).forEach(r=>{
       const refs=[...new Set(r.cases.map(c=>c.refrig).filter(Boolean))].join("/")||"refrigerant unknown";
       const bad=r.cases.filter(c=>c.status!=="ok");
-      const cn=(s.controllers||[]).length>1?(s.controllers||[]).find(c=>c.id===r.controllerId)?.name:null;
-      L.push(`  Rack ${r.id}${cn?` (on ${cn})`:""}: ${refs}; suction ${r.suction??"?"}; condenser ${r.condenser??"?"}; ${r.cases.length} cases, ${bad.filter(c=>c.status==="crit").length} critical, ${bad.filter(c=>c.status==="warn").length} warning`);
+      L.push(`  Rack ${r.id}: ${refs}; suction ${r.suction??"?"}; condenser ${r.condenser??"?"}; ${r.cases.length} cases, ${bad.filter(c=>c.status==="crit").length} critical, ${bad.filter(c=>c.status==="warn").length} warning`);
       bad.sort((p,q)=>(p.status==="crit"?0:1)-(q.status==="crit"?0:1)).forEach(c=>{ if(shown<14){ shown++; L.push(`    ${caseLine(c,false)}${c.remark&&!String(c.remark).startsWith("No analysis")?` [${c.remark}]`:""}`); } });
     });
     (s.rtus||[]).forEach(u=>{ if(u.status&&u.status!=="ok") L.push(`  RTU ${u.id} ${u.type||""}: ${u.status}${u.note?` - ${u.note}`:""}`); });
@@ -198,7 +198,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
-  const [ctrlForm,setCtrlForm]=useState(null); const [ctrlBusy,setCtrlBusy]=useState(false); const [ctrlErr,setCtrlErr]=useState(""); const [impCtrl,setImpCtrl]=useState(null);
+  const [circuit,setCircuit]=useState(null); const [locNote,setLocNote]=useState(""); const [elevBusy,setElevBusy]=useState(false); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
   const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false);
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
@@ -223,9 +223,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const base=historyFor(aCase).filter(p=>p.t>=cutoff);
     if(!compare) return base.map(p=>({ t:p.t, [aCase.id]:p.temp }));
     const idx=new Map(base.map(p=>[p.t,{ t:p.t, [aCase.id]:p.temp }]));
-    (aRack?.cases||[]).filter(c=>c.id!==aCase.id).forEach(m=>historyFor(m).filter(p=>p.t>=cutoff).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=p.temp; else idx.set(p.t,{ t:p.t, [m.id]:p.temp }); }));
+    (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=cutoff).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=p.temp; else idx.set(p.t,{ t:p.t, [m.id]:p.temp }); }));
     return [...idx.values()].sort((a,b)=>a.t-b.t);
-  },[node.screen,node.storeId,node.rackId,node.caseId,range,compare,histories]);
+  },[node.screen,node.storeId,node.rackId,node.caseId,range,compare,histories,matePick]);
 
   const findNode=text=>{ const m=(text||"").toLowerCase().match(/\b([a-z]\d{1,2}[a-z]?)\b/); if(!m) return null; let f=null; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===m[1]) f={s,r,c}; }))); return f?{label:`Open ${f.c.id}`, node:{screen:"case",storeId:f.s.id,rackId:f.r.id,caseId:f.c.id}}:null; };
   const send=async(arg)=>{
@@ -253,13 +253,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const askCase=id=>{ setAiOpen(true); send(`what's wrong with ${id}`); };
   const mic=()=>{ try{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return; const r=new SR(); r.lang="en-US"; r.interimResults=false; r.onresult=e=>setChatIn(e.results[0][0].transcript); r.start(); }catch(e){} };
 
-  const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setHistories({}); setAlarms(await loadAlarms(st)); setTeam(await loadTeam().catch(()=>[])); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your locations."); } setLoading(false); };
+  const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setHistories({}); loadCircuitStatus().then(setCircuit).catch(()=>{}); setAlarms(await loadAlarms(st)); setTeam(await loadTeam().catch(()=>[])); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your locations."); } setLoading(false); };
   useEffect(()=>{ reload(); },[profile?.id]);
   useEffect(()=>{ if(aiOpen) loadAiStatus().then(setAiStatus).catch(()=>{}); },[aiOpen]);
   useEffect(()=>{ if(node.screen!=="case"||!aRack) return; const ids=aRack.cases.map(c=>c.dbId).filter(id=>!(id in histories)); if(!ids.length) return; let live=true; loadHistory(ids).then(h=>{ if(live) setHistories(p=>({...p,...h})); }).catch(()=>{}); return ()=>{ live=false; }; },[node.screen,node.storeId,node.rackId,stores]);
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
-  useEffect(()=>{ setCtrlForm(null); setCtrlErr(""); },[node.screen,node.storeId]);
+  useEffect(()=>{ setLocNote(""); },[node.screen,node.storeId]);
+  useEffect(()=>{ setMatePick([]); setCompare(false); },[node.caseId,node.rackId]);
   useEffect(()=>{ if(node.screen==="team") loadInvites().then(setInvites).catch(()=>{}); if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
   const roleOfId=id=>ROLE_LABEL[team.find(m=>m.id===id)?.role]||"Member";
@@ -267,7 +268,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const submitLoc=async()=>{
     if(!newLoc.name.trim()){ setLocErr("Give the location a name."); return; }
     setLocErr(""); setLocBusy(true);
-    try{ const row=await addStore({ ...newLoc, ownerId:node.ownerId }); await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
+    try{ const row=await addStore({ ...newLoc, elevation:"", ownerId:node.ownerId });
+      if((newLoc.address||"").trim().length>=6){ const ft=await lookupElevation(newLoc.address); if(ft!=null){ try{ await setStoreElevation(row.id,ft); setLocNote(`Elevation set to ${ft.toLocaleString()} ft from the address.`); }catch(e){} } else setLocNote("Couldn't work out the elevation from that address. Tap Edit to type it in."); }
+      await reload(); setNewLoc({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0],elevation:""}); setStack([{screen:"home"},{screen:"store",storeId:row.id}]); }
     catch(e){ setLocErr(e.message||"Couldn't add that location."); }
     setLocBusy(false);
   };
@@ -285,6 +288,23 @@ export default function App({ profile, onSignOut, refreshProfile }){
     }catch(e){ setImpMsg("Couldn't read that file: "+(e.message||"unknown error")); }
     setImpBusy(false);
   };
+  const startImport=f=>{ setImpTarget(aStore.id); setImpMsg(""); setImp(null); setImpText(""); setImpInfo({}); setAlarmRows(null); setEditStore(false); if(f&&acked) onFile(f); go({screen:"connect"}); };
+  const saveStoreEdit=async()=>{
+    if(!(storeForm.name||"").trim()) return;
+    const form={...storeForm}; const addr=(form.address||"").trim();
+    const addrChanged=addr!==(aStore.address||"").trim(); const elevTouched=String(form.elevation??"")!==String(aStore.elevation??"");
+    let note="";
+    setElevBusy(true);
+    try{
+      if(addr && (form.elevation===""||form.elevation==null||(addrChanged&&!elevTouched))){
+        const ft=await lookupElevation(addr);
+        if(ft!=null){ form.elevation=ft; note=`Elevation set to ${ft.toLocaleString()} ft from the address.`; }
+        else note="Couldn't work out the elevation from that address. You can type it in.";
+      }
+      await updateStore(aStore.id,form); setEditStore(false); setLocNote(note); await reload();
+    }catch(e){ alert(e.message||"Couldn't save."); }
+    setElevBusy(false);
+  };
   const onAlarmFile=async f=>{
     if(!f) return; setImpMsg(""); setAlarmRows(null);
     try{ const rows=parseAlarmCsv(await f.text()); setAlarmRows(rows); if(!rows.length) setImpMsg("Couldn't find alarms in that file. It needs a header row with a description column."); }
@@ -294,7 +314,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
 
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
-  const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>(a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1)); };
+  const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>((a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1))||((b.c.cur-b.c.target)-(a.c.cur-a.c.target))); };
   const storePriority = s => { const f=flags(s); return f.crit?0:f.warn?1:s.overnight?2:3; };
   const fmtX=t=>{ const d=new Date(t); return range==="Day"?`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`:range==="Week"?["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()]:`${d.getMonth()+1}/${d.getDate()}`; };
 
@@ -356,11 +376,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const unitTabBar = () => (
     <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:14 }}>
       {["overview","parts","album"].map(t=><button key={t} onClick={()=>setUnitTab(t)} style={seg(unitTab===t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
-      <div style={{ flex:1 }}/>
-      <button onClick={()=>setEditMode("view")} style={seg(editMode==="view")}>View</button>
-      <button onClick={()=>setEditMode("edit")} style={seg(editMode==="edit",P.magenta)}>Edit</button>
     </div>
   );
+  const editToggle = ()=><button onClick={()=>setEditMode(m=>m==="edit"?"view":"edit")} style={seg(editMode==="edit",P.magenta)}>{editMode==="edit"?"Done":"Edit"}</button>;
 
   // ── screens ──
   const Home = () => {
@@ -442,84 +460,72 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Store = () => (
     <Wrap>
-      <Crumb path={[aStore.name]} onBack={back}/>
+      <Crumb path={[aStore.name]} onBack={back} right={<button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0], elevation:aStore.elevation??"" }); setEditStore(v=>!v); }} style={seg(editStore,P.magenta)}>{editStore?"Close":"Edit"}</button>}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:.5, color:P.frost }}>{aStore.name} <span style={{ color:P.dim, fontSize:14 }}>{aStore.number}</span></div>
         <div style={{ fontSize:12.5, color:P.dim, marginTop:4 }}>{aStore.address}</div>
         {aStore.phone && <div style={{ fontSize:12.5, color:P.cyan, marginTop:2 }}>{aStore.phone}</div>}
-        {aStore.controllers?.length>0 && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>{aStore.controllers.length===1?"Controller":"Controllers"}: <span style={{ color:P.frost }}>{aStore.controllers.map(c=>c.model||c.name).join(" · ")}</span></div>}
-        <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{aStore.elevation!=null?<>Elevation: <span style={{ color:P.frost }}>{Number(aStore.elevation).toLocaleString()} ft</span></>:<span style={{ color:P.amber }}>Elevation not set. Tap Edit so the assistant can correct gauge pressures for altitude.</span>}</div>
+        {aStore.controller && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>Controller: <span style={{ color:P.frost }}>{aStore.controller}</span></div>}
+        <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{aStore.elevation!=null?<>Elevation: <span style={{ color:P.frost }}>{Number(aStore.elevation).toLocaleString()} ft</span></>:<span style={{ color:P.amber }}>Elevation not set. Add an address in Edit and I'll work it out, or type it in.</span>}</div>
+        {(()=>{ const n=(aStore.racks||[]).reduce((a,r)=>a+r.cases.length,0); return n>0 && <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>Circuits: <span style={{ color:n>=180?P.amber:P.frost }}>{n} of 200</span></div>; })()}
         {aStore.ownerId!==profile.id && <div style={{ fontSize:12, color:P.cyan, marginTop:6 }}>Maintained by {nameOf(aStore.ownerId)} · {roleOfId(aStore.ownerId)}</div>}
-        <div style={{ display:"flex", gap:8, marginTop:12 }}><button onClick={()=>{ setImpTarget(aStore.id); setImp(null); setImpText(""); setImpMsg(""); go({screen:"connect"}); }} style={primary}>Import data</button><button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, elevation:aStore.elevation??"" }); setEditStore(v=>!v); }} style={ghost}>{editStore?"Close":"Edit"}</button></div>
       </div>
+      {locNote && <div style={{ fontSize:12.5, color:P.cyan, margin:"-4px 2px 14px" }}>{locNote}</div>}
       {editStore && <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ display:"grid", gap:11 }}>
           <div><label style={lbl}>Name</label><input style={inp} value={storeForm.name||""} onChange={e=>setStoreForm(f=>({...f,name:e.target.value}))}/></div>
           <div><label style={lbl}>Location #</label><input style={inp} value={storeForm.number||""} onChange={e=>setStoreForm(f=>({...f,number:e.target.value}))}/></div>
-          <div><label style={lbl}>Address</label><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))}/></div>
+          <div><label style={lbl}>Address</label><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
           <div><label style={lbl}>Phone</label><input style={inp} value={storeForm.phone||""} onChange={e=>setStoreForm(f=>({...f,phone:e.target.value}))}/></div>
-          <div><label style={lbl}>Elevation in feet</label><input style={inp} inputMode="numeric" value={storeForm.elevation??""} onChange={e=>setStoreForm(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="e.g. 5280"/></div>
-          <div style={{ display:"flex", gap:9 }}><button onClick={()=>setEditStore(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ if(!(storeForm.name||"").trim()) return; try{ await updateStore(aStore.id,storeForm); setEditStore(false); await reload(); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>
+          <div><label style={lbl}>Elevation in feet</label>
+            <div style={{ display:"flex", gap:8 }}>
+              <input style={inp} inputMode="numeric" value={storeForm.elevation??""} onChange={e=>setStoreForm(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="Filled in from the address"/>
+              <button disabled={elevBusy||(storeForm.address||"").trim().length<6} onClick={async()=>{ setElevBusy(true); const ft=await lookupElevation(storeForm.address); setElevBusy(false); if(ft!=null) setStoreForm(f=>({...f,elevation:ft})); else setLocNote("Couldn't work out the elevation from that address. You can type it in."); }} style={{ ...ghost, whiteSpace:"nowrap", opacity:(elevBusy||(storeForm.address||"").trim().length<6)?.5:1 }}>{elevBusy?"Looking…":"From address"}</button>
+            </div>
+            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>Leave it blank and I'll look it up from the address when you save.</div></div>
+          <div><label style={lbl}>Controller / system manager</label>
+            <select style={{ ...inp, appearance:"auto" }} value={storeForm.controller||""} onChange={e=>setStoreForm(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
+          <div><label style={lbl}>Import a report</label>
+            {acked
+              ? <label onDragOver={e=>{ e.preventDefault(); setDropHot(true); }} onDragLeave={()=>setDropHot(false)} onDrop={e=>{ e.preventDefault(); setDropHot(false); startImport(e.dataTransfer.files?.[0]); }} style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${dropHot?P.magenta:P.lineLt}` }}>
+                  Drop a controller report here, or tap to choose a CSV or PDF
+                  <input type="file" accept=".csv,.txt,.tsv,.pdf,application/pdf,text/csv,text/plain" onChange={e=>{ startImport(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+                </label>
+              : <button onClick={()=>startImport(null)} style={{ ...primary, width:"100%" }}>Import a report</button>}
+            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>{acked?"You'll see a preview before anything is saved. Alarm history files go through Import data in the menu.":"You'll confirm you're allowed to use the data once, then choose your file."}</div></div>
+          <div style={{ display:"flex", gap:9 }}><button onClick={()=>setEditStore(false)} style={{ ...ghost, flex:1 }}>Cancel</button><button disabled={elevBusy} onClick={saveStoreEdit} style={{ ...primary, flex:2, opacity:elevBusy?.6:1 }}>{elevBusy?"Saving…":"Save"}</button></div>
         </div>
       </div>}
       {(()=>{
-        const list=aStore.controllers||[]; const full=list.length>=5;
-        const racksOn=id=>(aStore.racks||[]).filter(r=>r.controllerId===id).length;
-        const saveCtrl=async()=>{
-          setCtrlBusy(true); setCtrlErr("");
-          try{ if(ctrlForm.id) await updateController(ctrlForm.id,ctrlForm); else await addController(aStore.id,aStore.ownerId,ctrlForm); setCtrlForm(null); await reload(); }
-          catch(e){ setCtrlErr(e.message||"Couldn't save that controller."); }
-          setCtrlBusy(false);
-        };
+        const total=(aStore.racks||[]).reduce((a,r)=>a+r.cases.length,0);
+        if(total===0) return null;
+        const issues=flagCases(aStore); const n=issues.length; const crit=issues.filter(x=>x.c.status==="crit").length; const warn=n-crit;
+        const rp=aStore.reports; // null = unknown
+        const thin=rp===0||rp===1;
+        const tone=thin?P.cyan:n===0?P.green:crit?P.crit:P.amber;
+        const row=({rack,c})=>(
+          <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", cursor:"pointer", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
+            <Dot s={thin?"warn":c.status}/><span style={{ fontFamily:F, color:P.frost, fontSize:14, minWidth:0 }}>{c.id} {c.name}</span>
+            <div style={{ flex:1 }}/><span style={{ fontFamily:FM, color:thin?P.amber:sCol(c.status), fontSize:13 }}>{c.cur}°</span><span style={{ fontSize:11.5, color:P.dim, fontFamily:FM }}>/ {c.target}°</span><span style={{ color:P.dim }}>›</span>
+          </div>);
         return (
-          <div style={{ ...card, padding:15, marginBottom:14 }}>
-            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
-              <span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.dim, letterSpacing:1 }}>CONTROLLERS</span>
-              <span style={{ fontFamily:FM, fontSize:12, color:full?P.amber:P.dim }}>{list.length}/5</span>
-              <div style={{ flex:1 }}/>
-              {!ctrlForm && !full && <button onClick={()=>{ setCtrlErr(""); setCtrlForm({ name:`Controller ${list.length+1}`, model:CONTROLLERS[0] }); }} style={primary}>Add controller</button>}
+          <div style={{ background:tone+"12", border:`1px solid ${tone}55`, borderLeft:`3px solid ${tone}`, borderRadius:R, padding:"12px 15px", marginBottom:14 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6, flexWrap:"wrap" }}>
+              <AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:tone, letterSpacing:.5 }}>{thin?"PUMPDOWN · FIRST LOOK":n===0?"PUMPDOWN · ALL CLEAR":"PUMPDOWN · NEEDS ATTENTION"}</span>
+              {thin && <span style={{ fontSize:10.5, fontFamily:F, letterSpacing:1, color:P.cyan, border:`1px solid ${P.cyan}66`, borderRadius:RB, padding:"1px 8px" }}>NOT ENOUGH DATA YET</span>}
             </div>
-            {list.length===0 && !ctrlForm && <div style={{ fontSize:12.5, color:P.dim }}>No controller yet. Add the system manager this location uses, then import its reports.</div>}
-            {list.map(c=>(
-              <div key={c.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.name}</div>
-                  <div style={{ fontSize:12, color:P.dim }}>{c.model||"Model not set"} · {racksOn(c.id)} rack{racksOn(c.id)===1?"":"s"}</div>
-                </div>
-                <button onClick={()=>{ setCtrlErr(""); setCtrlForm({ id:c.id, name:c.name, model:c.model }); }} style={ghost}>Edit</button>
-              </div>
-            ))}
-            {full && <div style={{ fontSize:12, color:P.dim, marginTop:9 }}>This location has the maximum of 5 controllers. Remove one to add another.</div>}
-            {ctrlForm && <div style={{ marginTop:12, display:"grid", gap:11 }}>
-              <div><label style={lbl}>Name</label><input style={inp} value={ctrlForm.name||""} onChange={e=>setCtrlForm(f=>({...f,name:e.target.value}))} placeholder="e.g. Rack room"/></div>
-              <div><label style={lbl}>Controller / system manager</label>
-                <select style={{ ...inp, appearance:"auto" }} value={ctrlForm.model||""} onChange={e=>setCtrlForm(f=>({...f,model:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,l])=><optgroup key={g} label={g} style={OPT}>{l.map(m=><option key={m} value={m} style={OPT}>{m}</option>)}</optgroup>)}</select></div>
-              {ctrlErr && <div style={{ color:P.crit, fontSize:13 }}>{ctrlErr}</div>}
-              <div style={{ display:"flex", gap:9 }}>
-                <button onClick={()=>setCtrlForm(null)} style={{ ...ghost, flex:1 }}>Cancel</button>
-                {ctrlForm.id && <button onClick={async()=>{ if(!window.confirm("Remove this controller? Its racks and cases stay, they just aren't tied to a controller anymore.")) return; setCtrlBusy(true); try{ await deleteController(ctrlForm.id); setCtrlForm(null); await reload(); }catch(e){ setCtrlErr(e.message||"Couldn't remove it."); } setCtrlBusy(false); }} style={{ ...ghost, flex:1, color:P.crit }}>Remove</button>}
-                <button disabled={ctrlBusy} onClick={saveCtrl} style={{ ...primary, flex:2, opacity:ctrlBusy?.6:1 }}>{ctrlBusy?"Saving…":"Save"}</button>
-              </div>
-            </div>}
-            {!ctrlForm && ctrlErr && <div style={{ color:P.crit, fontSize:13, marginTop:9 }}>{ctrlErr}</div>}
+            {rp===0 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>No readings saved for this location yet. Import a controller report and I'll start watching it.</div>}
+            {rp===1 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>{n===0?"Everything reads in range on the one report so far. Import again later and I'll start spotting trends.":`I only have one report for this location, so I can't tell a real problem from a case that's in defrost or just got restocked. Here's what read warm. Import another report later and I'll know more, so don't panic yet.`}</div>}
+            {!thin && n===0 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>Every case is in range{rp?` across ${rp} reports`:""}.</div>}
+            {!thin && n>0 && <div style={{ fontSize:12.5, color:P.dim, marginBottom:2 }}>{crit>0?`${crit} critical`:""}{crit>0&&warn>0?", ":""}{warn>0?`${warn} warning`:""}{rp?` · based on ${rp} reports`:""}{aStore.lastReportAt?` · latest ${fmtAt(aStore.lastReportAt)}`:""}</div>}
+            {rp!==0 && n>0 && issues.slice(0,3).map(row)}
+            {rp!==0 && n>3 && <button onClick={()=>go({screen:"issues",storeId:aStore.id})} style={{ ...ghost, width:"100%", marginTop:10 }}>View all {n} issues ›</button>}
           </div>
         );
       })()}
-      {flagCases(aStore).length>0 && (
-        <div style={{ background:P.crit+"12", border:`1px solid ${P.crit}55`, borderRadius:R, padding:"12px 15px", marginBottom:14 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}><Dot s="crit"/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.crit, letterSpacing:.5 }}>RED FLAGS TODAY</span></div>
-          {flagCases(aStore).map(({rack,c})=>(
-            <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", cursor:"pointer", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
-              <Dot s={c.status}/><span style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</span>
-              <span style={{ fontFamily:FM, color:sCol(c.status), fontSize:13 }}>{c.cur}°</span>
-              <span style={{ fontSize:12, color:P.dim }}>· Rack {rack.id}</span><div style={{ flex:1 }}/><span style={{ color:P.dim }}>›</span>
-            </div>
-          ))}
-        </div>
-      )}
       {aStore.racks.length===0 && <div style={{ ...card, padding:"24px 18px", textAlign:"center", marginBottom:14 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:16, color:P.frost, marginBottom:6 }}>No data yet</div>
-        <div style={{ fontSize:13, color:P.dim }}>Import a CSV report from the controller and Pumpdown builds the systems and cases for this location.</div>
+        <div style={{ fontSize:13, color:P.dim }}>Tap Edit, then drop in a CSV or PDF report from the controller and Pumpdown builds the racks and cases for this location.</div>
       </div>}
       {(()=>{ const cut=Date.now()-30*DAY; const cnt={}; alarms.filter(a=>a.storeId===aStore.id&&a.at>=cut&&a.caseId).forEach(a=>{ cnt[a.caseId]=(cnt[a.caseId]||0)+1; });
         const rep=Object.entries(cnt).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1]).slice(0,5);
@@ -585,6 +591,29 @@ export default function App({ profile, onSignOut, refreshProfile }){
     </Wrap>
   );
 
+  const Issues = () => {
+    const list=flagCases(aStore); const crit=list.filter(x=>x.c.status==="crit"); const warn=list.filter(x=>x.c.status!=="crit");
+    const rp=aStore.reports; const thin=rp===0||rp===1;
+    const row=({rack,c})=>(
+      <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"11px 13px", marginBottom:8, borderLeft:`3px solid ${sCol(c.status)}`, cursor:"pointer" }}>
+        <Dot s={c.status}/>
+        <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{Math.round((c.cur-c.target)*10)/10}° from target</div></div>
+        <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{c.cur}°</div><div style={{ fontSize:10.5, color:P.dim, fontFamily:FM }}>target {c.target}°</div></div>
+        <span style={{ color:P.dim }}>›</span>
+      </div>);
+    return (
+      <Wrap>
+        <Crumb path={[aStore.name,"Issues"]} onBack={back}/>
+        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Outstanding issues · {list.length}</div>
+        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{aStore.name}{rp?` · based on ${rp} reports`:""}{aStore.lastReportAt?` · latest ${fmtAt(aStore.lastReportAt)}`:""}</div>
+        {thin && <div style={{ background:P.cyan+"12", border:`1px solid ${P.cyan}55`, borderRadius:R, padding:"11px 14px", marginBottom:14, fontSize:13, color:P.txt, lineHeight:1.5 }}>Only {rp===0?"no":"one"} report so far, so this isn't enough to call anything a real problem. Import again later and I'll know more.</div>}
+        {list.length===0 && <div style={{ ...card, padding:"22px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>Nothing outstanding right now.</div>}
+        {crit.length>0 && <><div style={head}>CRITICAL · {crit.length}</div>{crit.map(row)}</>}
+        {warn.length>0 && <><div style={{ ...head, marginTop:crit.length?14:0 }}>WARNING · {warn.length}</div>{warn.map(row)}</>}
+      </Wrap>
+    );
+  };
+
   const AddLoc = () => (
     <Wrap>
       <Crumb path={["Add location"]} onBack={back}/>
@@ -594,9 +623,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ display:"grid", gap:12 }}>
           <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
           <div><label style={lbl}>Location # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
-          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown"/></div>
-          <div><label style={lbl}>Elevation in feet (optional)</label><input style={inp} inputMode="numeric" value={newLoc.elevation} onChange={e=>setNewLoc(f=>({...f,elevation:e.target.value.replace(/[^0-9-]/g,"")}))} placeholder="e.g. 5280"/>
-            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>Lets the assistant correct gauge pressures for altitude.</div></div>
+          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/>
+            <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>With an address, I work out the elevation for you so gauge pressures are corrected for altitude.</div></div>
           <div><label style={lbl}>Controller / system manager</label>
             <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
           {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
@@ -636,7 +664,6 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Team = () => {
     const me=profile; const pl=planById(me?.plan);
     const canSup=me?.role==="contractor", canTech=me?.role==="contractor"||me?.role==="supervisor";
-    const kids=pid=>team.filter(m=>m.parent_id===pid&&m.relation!=="above");
     const countStores=id=>stores.filter(x=>x.ownerId===id).length;
     const link=c=>`${window.location.origin}/?invite=${c}`;
     const make=async(role)=>{
@@ -645,22 +672,40 @@ export default function App({ profile, onSignOut, refreshProfile }){
       catch(e){ setInvMsg(e.message||"Couldn't create the invite."); }
       setInvBusy("");
     };
-    const row=(m,depth)=>(
-      <div key={m.id}>
-        <div onClick={()=>go({screen:"member",memberId:m.id})} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:11, padding:"11px 13px", marginLeft:depth*18, marginBottom:8, cursor:"pointer" }}>
-          <div style={{ width:34, height:34, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:12, color:P.bg0, background:`linear-gradient(135deg, ${PLAN_COLORS[m.role]||P.cyan}, ${P.pink})` }}>{m.username.slice(0,2).toUpperCase()}</div>
-          <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{m.username}{m.id===me.id?" (you)":""}</div><div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[m.role]||"Member"} · {countStores(m.id)} location{countStores(m.id)===1?"":"s"}</div></div>
-          <span style={{ color:P.dim }}>›</span>
-        </div>
-        {kids(m.id).map(k=>row(k,depth+1))}
+    const byId=Object.fromEntries(team.map(m=>[m.id,m]));
+    const pend=invites.filter(i=>!i.used&&!i.expired);
+    const childrenOf=id=>team.filter(m=>m.parent_id===id);
+    const pendingOf=id=>pend.filter(i=>(i.inviterId||me.id)===id);
+    const roots=team.filter(m=>!m.parent_id||!byId[m.parent_id]);
+    const chip=(txt,col)=><span style={{ fontSize:10, fontFamily:F, letterSpacing:.8, color:col, border:`1px solid ${col}66`, background:col+"14", borderRadius:RB, padding:"1px 8px" }}>{txt}</span>;
+    const bubble=m=>{ const n=countStores(m.id); const col=PLAN_COLORS[m.role]||P.cyan; return (
+      <div onClick={()=>go({screen:"member",memberId:m.id})} className="glow" style={{ ...card, width:136, minHeight:128, padding:"12px 8px 10px", display:"flex", flexDirection:"column", alignItems:"center", gap:5, cursor:"pointer", textAlign:"center", borderTop:`3px solid ${col}`, boxShadow:m.id===me.id?`0 0 0 1px ${col}77`:undefined }}>
+        <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:13, color:P.bg0, background:`linear-gradient(135deg, ${col}, ${P.pink})` }}>{m.username.slice(0,2).toUpperCase()}</div>
+        <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{m.username}{m.id===me.id?" (you)":""}</div>
+        <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[m.role]||"Member"} · {n} location{n===1?"":"s"}</div>
+        <div style={{ flex:1 }}/>{chip("ACTIVE",P.green)}
+      </div>); };
+    const pendingBubble=i=>(
+      <div key={i.id} style={{ width:136, minHeight:128, padding:"12px 8px 10px", display:"flex", flexDirection:"column", alignItems:"center", gap:5, textAlign:"center", background:"transparent", border:`1px dashed ${P.lineLt}`, borderRadius:R }}>
+        <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.dim, border:`1px dashed ${P.lineLt}` }}>?</div>
+        <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{i.label||"Invited"}</div>
+        <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[i.role]}</div>
+        <div style={{ flex:1 }}/>{chip("PENDING",P.amber)}
+        <button onClick={async()=>{ try{ await revokeInvite(i.code); setInvites(await loadInvites()); }catch(e){} }} style={{ background:"none", border:"none", color:P.dim, fontSize:11, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Cancel invite</button>
       </div>);
-    const open=invites.filter(i=>!i.used&&!i.expired);
+    const tree=(m)=>{ const kids=childrenOf(m.id); const pn=pendingOf(m.id); return (
+      <div key={m.id} style={{ display:"flex", flexDirection:"column", alignItems:"flex-start" }}>
+        {bubble(m)}
+        {(kids.length>0||pn.length>0) && <div style={{ marginLeft:20, marginTop:8, paddingLeft:14, borderLeft:`2px solid ${P.lineLt}`, display:"flex", flexWrap:"wrap", gap:10, alignItems:"flex-start" }}>
+          {kids.map(tree)}{pn.map(pendingBubble)}
+        </div>}
+      </div>); };
     return (
       <Wrap>
         <Crumb path={["Team"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Team</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{me?.role==="contractor"?"Your supervisors and technicians, and the locations they maintain.":"Your technicians and the locations they maintain."}{pl?` Your package: ${pl.seats}.`:""}</div>
-        {team.filter(m=>m.id===me.id).map(m=>row(m,0))}
+        <div style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:6 }}>{roots.map(tree)}</div>
         <div style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
         <div style={{ ...card, padding:15, marginBottom:14 }}>
           <label style={lbl}>Who is this for? (optional)</label>
@@ -676,14 +721,6 @@ export default function App({ profile, onSignOut, refreshProfile }){
             <button onClick={async()=>{ try{ await navigator.clipboard.writeText(link(freshInvite.code)); setCopied(true); }catch(e){ setCopied(false); } }} style={{ ...seg(true), marginTop:10 }}>{copied?"Copied ✓":"Copy link"}</button>
           </div>}
         </div>
-        {open.length>0 && <>
-          <div style={head}>PENDING INVITES</div>
-          {open.map(i=>(
-            <div key={i.id} style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"10px 13px", marginBottom:8 }}>
-              <div style={{ flex:1 }}><div style={{ fontSize:13.5, color:P.frost }}>{i.label||"Unnamed invite"} · {ROLE_LABEL[i.role]}</div><div style={{ fontFamily:FM, fontSize:11.5, color:P.dim }}>{i.code}</div></div>
-              <button onClick={async()=>{ try{ await revokeInvite(i.code); setInvites(await loadInvites()); }catch(e){} }} style={seg(false)}>Cancel</button>
-            </div>))}
-        </>}
       </Wrap>
     );
   };
@@ -748,12 +785,15 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {(()=>{ const bySys={}; aRack.cases.forEach(c=>{ (bySys[c.sys] ||= []).push(c); });
         return Object.keys(bySys).sort().map(sysKey=>(
           <div key={sysKey}>
-            <div style={head}>SYSTEM {sysKey}</div>
+            <div style={head}>{sysLabel(aRack.id,sysKey)}</div>
             <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))", gap:11, marginBottom:6 }}>
               {bySys[sysKey].map(c=>(
                 <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
                   <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{c.id} {c.name}</span><Dot s={c.status}/></div>
-                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginTop:8 }}><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>target {c.target}°{c.defrost==="On"?" · defrost":""}</span></div>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-end", marginTop:8 }}>
+                    <div><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>ACTUAL</div><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{c.cur}°</span></div>
+                    <div style={{ textAlign:"right" }}><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>TARGET{c.defrost==="On"?" · DEFROST":""}</div><span style={{ fontFamily:FM, fontSize:15, color:P.dim }}>{c.target}°</span></div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -763,39 +803,63 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Case = () => {
     const mates=aRack.cases.filter(c=>c.id!==aCase.id);
+    const MATE_COLORS=["#38BDF8","#F472B6","#FBBF24","#34D399","#A78BFA","#FB923C","#22D3EE","#E879F9"];
+    const mateColor=id=>MATE_COLORS[Math.max(0,mates.findIndex(m=>m.id===id))%MATE_COLORS.length];
+    const picked=mates.filter(m=>matePick.includes(m.id));
+    const vals=[]; caseData.forEach(r=>Object.keys(r).forEach(k=>{ if(k!=="t"&&Number.isFinite(r[k])) vals.push(r[k]); }));
+    const tg=Number(aCase.target);
+    const lo=Math.floor(Math.min(...vals,tg)-3), hi=Math.ceil(Math.max(...vals,tg+8)+2);
+    const ownColor=picked.length?P.frost:"url(#lg)";
     return (
       <Wrap>
-        <Crumb path={[aStore.name, `Rack ${aRack.id}`, `System ${aCase.sys}`, `${aCase.id}`]} onBack={back}/>
+        <Crumb path={[aStore.name, `Rack ${aRack.id}`, sysLabel(aRack.id,aCase.sys), `${aCase.id}`]} onBack={back} right={unitTab==="overview"?editToggle():null}/>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", flexWrap:"wrap", gap:14, marginBottom:14 }}>
           <div><div style={{ fontFamily:F, fontWeight:600, fontSize:23, letterSpacing:1, color:P.frost }}>{aCase.id} · {aCase.name}</div>
-            <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · Rack {aRack.id} · System {aCase.sys}{aCase.model?` · ${aCase.model}`:""}</div></div>
+            <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · Rack {aRack.id} · {sysLabel(aRack.id,aCase.sys)}{aCase.model?` · ${aCase.model}`:""}</div></div>
           <div style={{ display:"flex", gap:18, alignItems:"flex-end" }}>
             <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:36, fontWeight:700, color:sCol(aCase.status), lineHeight:1, letterSpacing:-1, textShadow:`0 0 18px ${sCol(aCase.status)}66` }}>{aCase.cur}°</div>
-              <div style={{ fontSize:11, color:sCol(aCase.status), fontFamily:F, fontWeight:700, letterSpacing:1, marginTop:4 }}>{aCase.status.toUpperCase()}</div></div>
-            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:21, fontWeight:700, color:P.txt }}>{aCase.target}°</div><div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>TARGET</div></div>
+              <div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>ACTUAL</div></div>
+            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:21, fontWeight:700, color:P.txt }}>{aCase.target}°</div><div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>TARGET{aCase.defrost==="On"?" · IN DEFROST":""}</div></div>
           </div>
         </div>
         {unitTabBar()}
         {unitTab==="overview" && <>
           <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", marginBottom:10 }}>
             {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>setRange(rk)} style={seg(range===rk)}>{rk}</button>)}
-            <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} style={seg(compare,P.magenta)}>Compare rack-mates</button>
+            <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
           </div>
+          {compare && <div style={{ ...card, padding:"11px 12px", marginBottom:10 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
+              <span style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.dim }}>PICK WHICH TO SHOW</span><div style={{ flex:1 }}/>
+              <button onClick={()=>setMatePick(mates.map(m=>m.id))} style={seg(false)}>All</button>
+              <button onClick={()=>setMatePick([])} style={seg(false)}>None</button>
+            </div>
+            {mates.length===0 && <div style={{ fontSize:12.5, color:P.dim }}>No other cases on this rack.</div>}
+            <div style={{ display:"flex", gap:7, flexWrap:"wrap" }}>
+              {mates.map(m=>{ const on=matePick.includes(m.id); const col=mateColor(m.id); return (
+                <button key={m.id} onClick={()=>setMatePick(l=>on?l.filter(x=>x!==m.id):[...l,m.id])} style={{ background:on?col+"22":"transparent", border:`1px solid ${on?col:P.line}`, color:on?P.frost:P.dim, borderRadius:RB, padding:"5px 10px", cursor:"pointer", fontFamily:F, fontSize:12 }}>
+                  <span style={{ color:col }}>●</span> {m.id} <span style={{ color:P.dim }}>{m.name}</span>
+                </button>); })}
+            </div>
+          </div>}
           <div style={{ ...card, padding:"14px 8px 8px", marginBottom:14 }}>
             <ResponsiveContainer width="100%" height={250}>
               <LineChart data={caseData} margin={{ top:6, right:14, left:-8, bottom:0 }}>
                 <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor={P.blue}/><stop offset="0.5" stopColor={P.violet}/><stop offset="1" stopColor={P.magenta}/></linearGradient></defs>
                 <CartesianGrid stroke={P.line} strokeDasharray="3 3" vertical={false}/>
-                <ReferenceArea y1={aCase.target+aCase.band} y2={999} fill={P.crit} fillOpacity={0.07}/>
+                <ReferenceArea y1={lo} y2={tg+2} fill={P.green} fillOpacity={0.07} ifOverflow="hidden"/>
+                <ReferenceArea y1={tg+2} y2={tg+6} fill={P.amber} fillOpacity={0.10} ifOverflow="hidden"/>
+                <ReferenceArea y1={tg+6} y2={hi} fill={P.crit} fillOpacity={0.12} ifOverflow="hidden"/>
                 <ReferenceLine y={aCase.target} stroke={P.dim} strokeDasharray="5 4" label={{ value:`target ${aCase.target}°`, fill:P.dim, fontSize:10, position:"insideTopLeft" }}/>
                 <XAxis dataKey="t" tickFormatter={fmtX} tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} minTickGap={36}/>
-                <YAxis tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} width={34} domain={["dataMin-3","dataMax+3"]}/>
+                <YAxis tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} width={34} domain={[lo,hi]} allowDataOverflow/>
                 <Tooltip contentStyle={{ background:P.bg0, border:`1px solid ${P.lineLt}`, borderRadius:8, fontFamily:FM, fontSize:12 }} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>[`${v}°F`]}/>
-                <Line type="monotone" dataKey={aCase.id} stroke={compare?(aCase.color||P.cyan):"url(#lg)"} strokeWidth={2.4} dot={false} isAnimationActive={false}/>
-                {compare && mates.map(m=><Line key={m.id} type="monotone" dataKey={m.id} stroke={m.color||P.sky} strokeWidth={1.3} strokeOpacity={0.55} dot={false} isAnimationActive={false}/>)}
+                <Line type="monotone" dataKey={aCase.id} stroke={ownColor} strokeWidth={2.4} dot={false} isAnimationActive={false}/>
+                {compare && picked.map(m=><Line key={m.id} type="monotone" dataKey={m.id} stroke={mateColor(m.id)} strokeWidth={1.4} strokeOpacity={0.8} dot={false} isAnimationActive={false}/>)}
               </LineChart>
             </ResponsiveContainer>
-            {compare && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:aCase.color||P.cyan }}>● {aCase.id}</span>{mates.map(m=><span key={m.id} style={{ color:m.color||P.sky, opacity:.85 }}>● {m.id} {m.name}</span>)}</div>}
+            {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
+            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tg+2}°)</span><span><span style={{ color:P.crit }}>■</span> critical (over {tg+6}°)</span></div>
           </div>
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}><AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.pink }}>Pumpdown · likely cause</span></div>
@@ -814,7 +878,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 : ro(k,v);
               return <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:9 }}>
                 {ed("Case model","model",aCase.model,"e.g. Hussmann D5X")}{ed("Serial","serial",aCase.serial)}{ed("Refrigerant","refrig",aCase.refrig,"e.g. R-448A")}{ed("Last PM","pmDate",aCase.pmDate,"YYYY-MM-DD")}
-                {ro("Setpoint",`${aCase.target}°F`)}{ro("Controller model",aCase.ctrlModel)}{ro("Rack / System",`${aRack.id} · ${aCase.sys}`)}{ro("Defrost (last report)",aCase.defrost)}
+                {ro("Setpoint",`${aCase.target}°F`)}{ro("Controller model",aCase.ctrlModel)}{ro("Rack / System",sysLabel(aRack.id,aCase.sys))}{ro("Defrost (last report)",aCase.defrost)}
               </div>; })()}
             {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>{ setEditVals({}); setEditMode("view"); }} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ try{ await updateCase(aCase.dbId,{ model:editVals.model??aCase.model, serial:editVals.serial??aCase.serial, refrig:editVals.refrig??aCase.refrig, pmDate:editVals.pmDate??(aCase.pmDate==="—"?"":aCase.pmDate) }); await reload(); setEditVals({}); setEditMode("view"); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>}
           </div>
@@ -827,7 +891,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Rtu = () => (
     <Wrap>
-      <Crumb path={[aStore.name, aRtu.name]} onBack={back}/>
+      <Crumb path={[aStore.name, aRtu.name]} onBack={back} right={editToggle()}/>
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:14, marginBottom:14 }}>
         <div><div style={{ fontFamily:F, fontWeight:600, fontSize:22, letterSpacing:.5, color:P.frost }}>{aRtu.name}</div>
           <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aRtu.type} · {aRtu.model} · {aRtu.location}</div></div>
@@ -852,6 +916,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const openTarget=n=>{ if(isA){ go({screen:"case",storeId:n.storeId,rackId:n.rackId,caseId:n.caseId}); } else if(n.storeId){ go({screen:"store",storeId:n.storeId}); } };
     return (
       <Wrap>
+        <Crumb path={["Notifications"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:14 }}>Notifications</div>
         <div style={{ display:"flex", gap:8, marginBottom:12 }}>
           <button onClick={()=>{setNotifTab("alarms");setAckView(false);}} style={{ ...seg(isA,P.crit), flex:1 }}>Alarms {alarms.filter(a=>!a.ack).length?`(${alarms.filter(a=>!a.ack).length})`:""}</button>
@@ -886,6 +951,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const TruckStock = () => (
     <Wrap>
+      <Crumb path={["Truck stock"]} onBack={back}/>
       <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Truck Stock</div>
       <div style={{ fontSize:12.5, color:P.dim, marginBottom:16 }}>What you're carrying. Update as you use and restock.</div>
       <div style={{ ...card, padding:15 }}>
@@ -911,6 +977,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const Setup = () => (
     <Wrap>
+      <Crumb path={["Address book"]} onBack={back}/>
       <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Setup · Address Book</div>
       <div style={{ fontSize:12.5, color:P.dim, marginBottom:18 }}>Technicians on your team and the locations they cover — the universal list everything else pulls from.</div>
       <div style={{ ...card, padding:15, marginBottom:16 }}>
@@ -950,13 +1017,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Connect = () => {
     const rows=imp||[];
     const targetId = (impTarget && stores.find(x=>x.id===impTarget)) ? impTarget : (stores[0]?.id ?? null);
-    const targetCtrls = stores.find(x=>x.id===targetId)?.controllers || [];
-    const ctrlId = targetCtrls.find(c=>c.id===impCtrl)?.id || targetCtrls[0]?.id || null;
     const byRack = rows.reduce((m,r)=>{ ((m[r.group] ||= {})[r.sys] ||= []).push(r); return m; },{});
     const flagged = rows.filter(r=>r.defrost!=="On" && (r.alarm || r.cur>r.target+2)).sort((a,b)=>(b.cur-b.target)-(a.cur-a.target));
     const save=async()=>{
       setImpBusy(true); setImpMsg("");
-      try{ await importReadings(targetId, rows, { controllerId:ctrlId, racks:impInfo.racks, recordedAt:impInfo.recordedAt, file:impInfo.file }); await reload(); setImp(null); setImpText(""); setImpInfo({}); setStack([{screen:"home"},{screen:"store",storeId:targetId}]); }
+      try{ await importReadings(targetId, rows, { racks:impInfo.racks, recordedAt:impInfo.recordedAt, file:impInfo.file }); await reload(); setImp(null); setImpText(""); setImpInfo({}); setStack([{screen:"home"},{screen:"store",storeId:targetId}]); }
       catch(e){ setImpMsg(e.message||"Import failed."); }
       setImpBusy(false);
     };
@@ -981,6 +1046,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       </label>);
     if(stores.length===0) return (
       <Wrap>
+        <Crumb path={["Import data"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:10 }}>Import data</div>
         <div style={{ ...card, padding:"26px 18px", textAlign:"center" }}>
           <div style={{ fontSize:13.5, color:P.dim, marginBottom:14 }}>Add a location first, then import its controller reports here.</div>
@@ -989,6 +1055,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       </Wrap>);
     return (
       <Wrap>
+        <Crumb path={["Import data"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Import data</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Drop in reports from the controller or system manager. Import on a regular schedule and Pumpdown builds a real trend for every case.</div>
         {!acked ? (
@@ -1004,15 +1071,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         ) : (<>
           <div style={{ marginBottom:14 }}>
             <label style={lbl}>This import is for</label>
-            <select value={targetId||""} onChange={e=>{ setImpTarget(e.target.value); setImpCtrl(null); setImp(null); setAlarmRows(null); }} style={{ ...inp, appearance:"auto" }}>
+            <select value={targetId||""} onChange={e=>{ setImpTarget(e.target.value); setImp(null); setAlarmRows(null); }} style={{ ...inp, appearance:"auto" }}>
               {stores.map(x=><option key={x.id} value={x.id} style={OPT}>{x.name} {x.number}{x.ownerId!==profile.id?` (${nameOf(x.ownerId)})`:""}</option>)}
             </select>
-            {targetCtrls.length>1 && <div style={{ marginTop:10 }}>
-              <label style={lbl}>From which controller</label>
-              <select value={ctrlId||""} onChange={e=>setImpCtrl(e.target.value)} style={{ ...inp, appearance:"auto" }}>
-                {targetCtrls.map(c=><option key={c.id} value={c.id} style={OPT}>{c.name}{c.model?` · ${c.model}`:""}</option>)}
-              </select>
-            </div>}
           </div>
 
           {zone("Controller report (PDF or CSV)","Danfoss SM800A report PDFs and CSV exports. Cases are sorted Rack → System → Case from their IDs (B06a = Rack B, System 06, case a).",false,<>
@@ -1057,7 +1118,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="activity" ? Activity() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="activity" ? Activity() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -1097,18 +1158,19 @@ export default function App({ profile, onSignOut, refreshProfile }){
           {(()=>{ const pl=planById(profile?.plan); if(!pl) return null; const col=PLAN_COLORS[pl.id]; const left=profile.trial_ends_at?Math.max(0,Math.ceil((new Date(profile.trial_ends_at)-Date.now())/86400000)):null;
             return <div style={{ ...card, borderLeft:`4px solid ${col}`, padding:"12px 14px", marginBottom:12 }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{pl.name} package</span><span style={{ fontFamily:FM, fontSize:12, color:col }}>${pl.price}/mo</span></div>
-              <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
+              <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
               <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
             </div>; })()}
-          {[["All locations", goHome],["Add location", ()=>{ go({screen:"addloc"}); setDrawer(false); }],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.role==="supervisor"||profile?.role==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[]),["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }]].map(([t,fn])=>(
+          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.role==="supervisor"||profile?.role==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[]),["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }]].map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
-          <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>JUMP TO LOCATION</div>
+          <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>
           {stores.map(s=>(
             <button key={s.id} onClick={()=>{ setStack([{screen:"home"},{screen:"store",storeId:s.id}]); setDrawer(false); }} style={{ ...ghost, width:"100%", textAlign:"left", marginBottom:7, display:"flex", justifyContent:"space-between", alignItems:"center" }}>
               <span>{s.name} <span style={{ color:P.dim, fontSize:11 }}>{s.number}</span></span>{flags(s).crit>0 && <Dot s="crit"/>}
             </button>
           ))}
+          <button onClick={()=>{ go({screen:"addloc"}); setDrawer(false); }} style={{ ...primary, padding:"6px 13px", fontSize:12, marginTop:4 }}>+ Add location</button>
         </div>
       </>)}
 
@@ -1168,10 +1230,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
 }
 
 function Wrap({ children }){ return <div style={{ maxWidth:860, margin:"0 auto", padding:"14px 14px 48px" }}>{children}</div>; }
-function Crumb({ path, onBack }){ return (
+function Crumb({ path, onBack, right }){ return (
   <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:14 }}>
-    <button onClick={onBack} style={{ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"6px 11px", cursor:"pointer", fontFamily:F }}>←</button>
-    <div style={{ fontSize:11.5, color:P.dim, fontFamily:F, letterSpacing:.5 }}>{path.map((p,i)=><span key={i}>{i>0&&<span style={{ color:P.line }}> › </span>}<span style={{ color:i===path.length-1?P.magenta:P.cyan }}>{p}</span></span>)}</div>
+    <button onClick={onBack} aria-label="Back" style={{ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"6px 11px", cursor:"pointer", fontFamily:F, flexShrink:0 }}>←</button>
+    <div style={{ fontSize:11.5, color:P.dim, fontFamily:F, letterSpacing:.5, minWidth:0 }}>{path.map((p,i)=><span key={i}>{i>0&&<span style={{ color:P.line }}> › </span>}<span style={{ color:i===path.length-1?P.magenta:P.cyan }}>{p}</span></span>)}</div>
+    {right && <><div style={{ flex:1 }}/>{right}</>}
   </div>
 ); }
 
