@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import App, { P, F } from "./App.jsx";
 import { AuthScreen, PackagePicker } from "./Auth.jsx";
 import { supabase } from "./supabase.js";
+import { myJoinRequest } from "./db.js";
+import { JoinConsent, JoinWaiting } from "./JoinTeam.jsx";
 
 function Loading({ text = "LOADING…" }) {
   return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
@@ -19,6 +21,7 @@ function TrialBar({ profile }) {
     </div>
   );
 }
+
 
 function Root() {
   const [session, setSession] = useState(undefined); // undefined = still checking
@@ -46,6 +49,23 @@ function Root() {
     if (uid) loadProfile(uid);
   }, [uid, loadProfile]);
 
+  // an invite link opened while signed in: remember the code, then tidy the address bar
+  useState(() => {
+    try {
+      const u = new URL(window.location.href);
+      const c = u.searchParams.get("invite");
+      if (c) {
+        localStorage.setItem("pd_invite", c.trim().toUpperCase());
+        u.searchParams.delete("invite");
+        window.history.replaceState({}, "", u.pathname + (u.search || "") + u.hash);
+      }
+    } catch (e) {}
+    return 0;
+  });
+  const [consentDone, setConsentDone] = useState(false);
+  const [waitReq, setWaitReq] = useState(null);
+  const loadWait = useCallback(() => { myJoinRequest().then(setWaitReq).catch(() => setWaitReq(null)); }, []);
+
   // Joining a team: an invite code from the link (kept in the browser) or saved with the account at sign-up
   const inviteCode = (() => {
     let c = "";
@@ -69,6 +89,14 @@ function Root() {
     })();
   }, [canJoin]);
 
+  const solo = !!profile && !profile.parent_id && !!profile.plan && profile.subscription_status !== "incomplete";
+  useEffect(() => { if (solo) loadWait(); else setWaitReq(null); }, [solo, uid, loadWait]);
+  // a signed-in member who opens an invite link: nothing to do, drop it
+  useEffect(() => {
+    if (profile?.parent_id && inviteCode) { try { localStorage.removeItem("pd_invite"); } catch (e) {} }
+  }, [profile?.parent_id, inviteCode]);
+  const needsConsent = solo && !!inviteCode && !consentDone && !waitReq;
+
   const signOut = () => supabase.auth.signOut();
 
   if (session === undefined) return <Loading />;
@@ -84,12 +112,16 @@ function Root() {
     );
   }
   if (canJoin || joining) return <Loading text="JOINING YOUR TEAM…" />;
+  if (needsConsent) {
+    return <JoinConsent code={inviteCode} onDone={(joined) => { if (joined) { window.location.reload(); return; } setConsentDone(true); loadWait(); loadProfile(uid); }} />;
+  }
   if (!profile.parent_id && (!profile.plan || profile.subscription_status === "incomplete")) {
     return <PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} />;
   }
   return (
     <>
       {inviteMsg && <div style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}
+      {waitReq && <JoinWaiting req={waitReq} onChanged={loadWait} />}
       <TrialBar profile={profile} />
       <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />
     </>

@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit } from "./db.js";
+import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
@@ -202,7 +202,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
   const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
-  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState("");
+  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState(""); const [joinReqs,setJoinReqs]=useState([]); const [joinMsg,setJoinMsg]=useState(""); const [joinBusy,setJoinBusy]=useState(""); const [removeAsk,setRemoveAsk]=useState(false); const [leaveBusy,setLeaveBusy]=useState(false); const [leaveMsg,setLeaveMsg]=useState("");
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
@@ -264,7 +264,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
   useEffect(()=>{ setRackEdit(false); },[node.screen,node.storeId,node.rackId]);
   useEffect(()=>{ setMatePick([]); setCompare(false); },[node.caseId,node.rackId]);
-  useEffect(()=>{ if(node.screen==="team") loadInvites().then(setInvites).catch(()=>{}); if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
+  const loadReqs=async()=>{ try{ let rs=await loadJoinRequests(); let joined=false; for(const r of rs.filter(x=>x.fits)){ try{ const c=await checkJoinRequest(r.id); if(c.status==="joined") joined=true; }catch(e){} } if(joined){ await reload(); rs=await loadJoinRequests(); setJoinMsg("A waiting request now fits and has been completed."); } setJoinReqs(rs); }catch(e){ setJoinReqs([]); } };
+  useEffect(()=>{ if(node.screen==="team"){ loadInvites().then(setInvites).catch(()=>{}); loadReqs(); setJoinMsg(""); } if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
   const roleOfId=id=>ROLE_LABEL[team.find(m=>m.id===id)?.role]||"Member";
   const fmtAt=t=>new Date(t).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
@@ -651,7 +652,29 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <Crumb path={["Team"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Team</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{me?.role==="contractor"?"Your supervisors and technicians, and the locations they maintain.":"Your technicians and the locations they maintain."}{pl?` Your package: ${pl.seats}.`:""}</div>
-        <div style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:6 }}>{roots.map(tree)}</div>
+        {joinReqs.length>0 && <>
+          <div style={head}>JOIN REQUESTS · {joinReqs.length}</div>
+          {joinReqs.map(r=>{ const ovr=(r.over||[]); const busy=joinBusy===r.id; const lab={ locations:"locations", circuits:"circuits", supervisors:"supervisor seats", technicians:"technician seats" };
+            const run=async(fn,done)=>{ setJoinBusy(r.id); setJoinMsg(""); try{ await fn(); if(done) setJoinMsg(done); }catch(e){ setJoinMsg(e.message||"Something went wrong."); } await loadReqs(); setJoinBusy(""); };
+            return <div key={r.id} style={{ ...card, padding:15, marginBottom:12, borderLeft:`4px solid ${P.amber}` }}>
+              <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:15 }}>{r.applicant} wants to join as a {ROLE_LABEL[r.role]?.toLowerCase()||r.role}</div>
+              <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>Brings {r.mine?.locations||0} location{(r.mine?.locations||0)===1?"":"s"} · {r.mine?.circuits||0} circuits{(r.mine?.technicians||0)>0?` · ${r.mine.technicians} technician${r.mine.technicians===1?"":"s"}`:""}. Their own package ends when they join.</div>
+              {ovr.length>0 && <div style={{ background:"#1B1238", border:`1px solid ${P.amber}55`, borderRadius:RB, padding:"10px 12px", fontSize:13, color:P.txt, marginBottom:10 }}>
+                <div style={{ color:P.amber, fontFamily:F, fontSize:11, letterSpacing:1, marginBottom:4 }}>YOUR PACKAGE IS FULL</div>
+                {ovr.map(o=><div key={o.what}>{o.need} {lab[o.what]||o.what} needed · your package has {o.limit}</div>)}
+                <div style={{ color:P.dim, fontSize:12, marginTop:6 }}>Free up room or add space, then tap Check again and they join.</div>
+              </div>}
+              <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                {ovr.some(o=>o.what==="technicians"||o.what==="supervisors") && <button disabled={busy} onClick={()=>{ setJoinMsg("Open a person below and tap Remove from team. Then come back and tap Check again."); try{ document.getElementById("team-tree")?.scrollIntoView({ behavior:"smooth" }); }catch(e){} }} style={ghost}>Remove people</button>}
+                {ovr.length>0 && !r.space_requested && <button disabled={busy} onClick={()=>run(()=>requestSpace(r.id),"Got it. Extra space is added by hand while we're in beta, and you'll be set up shortly. Tap Check again once it's added.")} style={primary}>Add space</button>}
+                {ovr.length>0 && r.space_requested && <span style={badge(P.cyan)}>SPACE REQUESTED</span>}
+                <button disabled={busy} onClick={()=>run(async()=>{ const c=await checkJoinRequest(r.id); if(c.status==="joined"){ await reload(); setJoinMsg(`${r.applicant} is on your team now.`); } else if(c.status==="blocked") setJoinMsg(c.message||"They can't join right now."); else setJoinMsg("Still no room. Remove people or add space first."); })} style={ghost}>{busy?"Checking…":"Check again"}</button>
+                <button disabled={busy} onClick={()=>run(()=>declineJoinRequest(r.id),"Request declined.")} style={{ background:"none", border:"none", color:P.dim, fontSize:12, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Decline</button>
+              </div>
+            </div>; })}
+        </>}
+        {joinMsg && <div style={{ fontSize:13, color:P.cyan, marginBottom:12 }}>{joinMsg}</div>}
+        <div id="team-tree" style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:6 }}>{roots.map(tree)}</div>
         <div style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
         <div style={{ ...card, padding:15, marginBottom:14 }}>
           <label style={lbl}>Who is this for? (optional)</label>
@@ -704,6 +727,19 @@ export default function App({ profile, onSignOut, refreshProfile }){
         </div>
         {kids.length>0 && <><div style={head}>REPORTS TO {m.username.toUpperCase()}</div>
           {kids.map(k=><div key={k.id} onClick={()=>go({screen:"member",memberId:k.id})} className="glow" style={{ ...card, padding:"11px 13px", marginBottom:8, cursor:"pointer", display:"flex", justifyContent:"space-between" }}><span style={{ color:P.frost }}>{k.username} <span style={{ color:P.dim, fontSize:12 }}>· {ROLE_LABEL[k.role]}</span></span><span style={{ color:P.dim }}>›</span></div>)}</>}
+        {m.relation==="below" && m.id!==profile?.id && <div style={{ marginBottom:14 }}>
+          {!removeAsk ? <button onClick={()=>{ setRemoveAsk(true); setLeaveMsg(""); }} style={{ background:"none", border:"none", color:P.dim, fontSize:12.5, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Remove from team</button> :
+          <div style={{ ...card, padding:14, borderLeft:`4px solid ${P.crit}` }}>
+            <div style={{ fontFamily:F, fontWeight:600, color:P.frost, marginBottom:6 }}>Remove {m.username}?</div>
+            <div style={{ fontSize:12.5, color:P.dim, marginBottom:12 }}>They go back to their own account and pick a package again. Anyone who reports to them goes with them. Choose what happens to their locations:</div>
+            <div style={{ display:"grid", gap:8 }}>
+              <button disabled={leaveBusy} onClick={async()=>{ setLeaveBusy(true); setLeaveMsg(""); try{ await removeMember(m.id,true); await reload(); setRemoveAsk(false); back(); }catch(e){ setLeaveMsg(e.message||"Couldn't remove them."); } setLeaveBusy(false); }} style={ghost}>Remove, and keep their locations here</button>
+              <button disabled={leaveBusy} onClick={async()=>{ setLeaveBusy(true); setLeaveMsg(""); try{ await removeMember(m.id,false); await reload(); setRemoveAsk(false); back(); }catch(e){ setLeaveMsg(e.message||"Couldn't remove them."); } setLeaveBusy(false); }} style={ghost}>Remove, and they take their locations</button>
+              <button onClick={()=>setRemoveAsk(false)} style={{ background:"none", border:"none", color:P.dim, fontSize:12.5, cursor:"pointer", fontFamily:F }}>Cancel</button>
+            </div>
+            {leaveMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{leaveMsg}</div>}
+          </div>}
+        </div>}
         <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
           <div style={head}>LOCATIONS · {theirs.length}</div>
           <button onClick={()=>go({screen:"addloc",ownerId:m.id})} style={{ ...primary, padding:"6px 13px", marginBottom:8 }}>+ Add location</button>
@@ -711,6 +747,29 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {theirs.length===0 && <div style={{ ...card, padding:"20px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>No locations yet.</div>}
         <div style={{ display:"grid", gap:10 }}>
           {theirs.map(s=>{ const f=flags(s); return <div key={s.id} onClick={()=>go({screen:"store",storeId:s.id})} className="glow" style={{ ...card, padding:"12px 14px", cursor:"pointer", borderLeft:`4px solid ${f.crit?P.crit:f.warn?P.amber:P.green}`, display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{s.name} <span style={{ color:P.dim, fontSize:12 }}>{s.number}</span></span><span style={{ fontSize:12, color:P.dim }}>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"nominal"}</span></div>; })}
+        </div>
+      </Wrap>
+    );
+  };
+
+  const Leave = () => {
+    const boss=team.find(x=>x.id===profile?.parent_id);
+    return (
+      <Wrap>
+        <Crumb path={["Leave team"]} onBack={back}/>
+        <div style={{ ...card, padding:16 }}>
+          <div style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:8 }}>Leave {boss?`${boss.username}'s`:"this"} team?</div>
+          <div style={{ fontSize:13.5, color:P.txt, lineHeight:1.55, marginBottom:12 }}>
+            <div>• You go back to your own account and keep the locations you added.</div>
+            <div>• {boss?boss.username:"Your team"} can no longer see them.</div>
+            <div>• You'll choose a package and start a free 7-day trial.</div>
+            <div>• Anyone who reports to you stays with you.</div>
+          </div>
+          <div style={{ display:"flex", gap:9, flexWrap:"wrap" }}>
+            <button disabled={leaveBusy} onClick={async()=>{ setLeaveBusy(true); setLeaveMsg(""); try{ await leaveTeam(); await refreshProfile?.(); window.location.reload(); }catch(e){ setLeaveMsg(e.message||"Couldn't leave the team."); setLeaveBusy(false); } }} style={{ ...primary, opacity:leaveBusy?.6:1 }}>{leaveBusy?"Leaving…":"Leave team"}</button>
+            <button onClick={back} style={ghost}>Stay</button>
+          </div>
+          {leaveMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{leaveMsg}</div>}
         </div>
       </Wrap>
     );
@@ -1092,7 +1151,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="activity" ? Activity() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -1135,7 +1194,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
               <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
             </div>; })()}
-          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.role==="supervisor"||profile?.role==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[]),["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }]].map(([t,fn])=>(
+          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.role==="supervisor"||profile?.role==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[]),["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],...(profile?.parent_id?[["Leave team", ()=>{ setLeaveMsg(""); go({screen:"leave"}); setDrawer(false); }]]:[])].map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>

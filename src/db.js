@@ -230,6 +230,53 @@ export async function revokeInvite(code) {
   if (error) throw error;
 }
 
+// ── joining a team with an existing account ────────────────────────────────────────────
+export async function joinPreview(code) {
+  const { data, error } = await supabase.rpc("join_preview", { p_code: code });
+  if (error) throw error;
+  return data;
+}
+export async function joinTeam(code) {
+  const { data, error } = await supabase.rpc("join_team", { p_code: code });
+  if (error) throw error;
+  return data; // { status: "joined" | "pending", over? }
+}
+export async function myJoinRequest() {
+  const { data, error } = await supabase.rpc("my_join_request");
+  if (error) throw error;
+  return data || null;
+}
+export async function checkJoinRequest(id) {
+  const { data, error } = await supabase.rpc("check_join_request", { p_id: id });
+  if (error) throw error;
+  return data; // { status: "joined" | "pending" | "blocked" | "none" }
+}
+export async function cancelJoinRequest() {
+  const { error } = await supabase.rpc("cancel_join_request");
+  if (error) throw error;
+}
+export async function loadJoinRequests() {
+  const { data, error } = await supabase.rpc("team_join_requests");
+  if (error) throw error;
+  return data || [];
+}
+export async function declineJoinRequest(id) {
+  const { error } = await supabase.rpc("decline_join_request", { p_id: id });
+  if (error) throw error;
+}
+export async function requestSpace(id) {
+  const { error } = await supabase.rpc("request_space", { p_id: id });
+  if (error) throw error;
+}
+export async function removeMember(memberId, keepLocations) {
+  const { error } = await supabase.rpc("remove_member", { p_member: memberId, p_keep: !!keepLocations });
+  if (error) throw error;
+}
+export async function leaveTeam() {
+  const { error } = await supabase.rpc("leave_team");
+  if (error) throw error;
+}
+
 export async function loadNotes(storeId) {
   const { data, error } = await supabase.from("notes").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).limit(100);
   if (error) throw error;
