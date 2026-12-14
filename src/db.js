@@ -16,13 +16,17 @@ async function fetchAll(make) {
 
 // Load every store this person can see (their own + their team's) and shape it for the screens.
 export async function loadStores() {
-  const [sRes, racks, cases, rtus] = await Promise.all([
+  const [sRes, racks, cases, rtus, ctrlRes] = await Promise.all([
     supabase.from("stores").select("*").order("created_at"),
     fetchAll(() => supabase.from("racks").select("*").order("id")),
     fetchAll(() => supabase.from("cases").select("*").order("id")),
     fetchAll(() => supabase.from("rtus").select("*").order("id")),
+    supabase.from("controllers").select("*").order("created_at"),
   ]);
   if (sRes.error) throw sRes.error;
+  if (ctrlRes.error) throw ctrlRes.error;
+  const ctrlsByStore = {};
+  (ctrlRes.data || []).forEach((c) => { (ctrlsByStore[c.store_id] ||= []).push({ id: c.id, name: c.name || "Controller", model: c.model || "" }); });
 
   const casesByRack = {};
   cases.forEach((x) => {
@@ -41,7 +45,7 @@ export async function loadStores() {
   const racksByStore = {};
   racks.forEach((x) => {
     (racksByStore[x.store_id] ||= []).push({
-      id: x.code, dbId: x.id, name: x.name || `Rack ${x.code}`, comps: x.comps || [], systems: x.systems || [],
+      id: x.code, dbId: x.id, controllerId: x.controller_id || null, name: x.name || `Rack ${x.code}`, comps: x.comps || [], systems: x.systems || [],
       suction: x.suction, condenser: x.condenser, cases: casesByRack[x.id] || [],
     });
   });
@@ -57,7 +61,9 @@ export async function loadStores() {
 
   return (sRes.data || []).map((x) => ({
     id: x.id, ownerId: x.owner_id, number: x.number, name: x.name, address: x.address, phone: x.phone,
-    controller: x.controller || "", elevation: x.elevation_ft ?? null, overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
+    controllers: ctrlsByStore[x.id] || [],
+    controller: (ctrlsByStore[x.id] || []).map((c) => c.model).filter(Boolean).join(" + ") || x.controller || "",
+    elevation: x.elevation_ft ?? null, overnight: 0, racks: racksByStore[x.id] || [], rtus: rtusByStore[x.id] || [],
   }));
 }
 
@@ -80,13 +86,33 @@ export async function addStore({ name, number, address, phone, controller, eleva
     .select()
     .single();
   if (error) throw error;
+  // every location starts with one controller; more can be added from the location screen (max 5)
+  if (controller) {
+    const { error: e2 } = await supabase.from("controllers").insert({ store_id: data.id, owner_id: data.owner_id, name: "Controller 1", model: controller });
+    if (e2) throw e2;
+  }
   return data;
+}
+
+export async function addController(storeId, ownerId, { name, model }) {
+  const { error } = await supabase.from("controllers").insert({ store_id: storeId, owner_id: ownerId, name: (name || "").trim() || "Controller", model: model || "" });
+  if (error) throw error;
+}
+
+export async function updateController(id, { name, model }) {
+  const { error } = await supabase.from("controllers").update({ name: (name || "").trim() || "Controller", model: model || "" }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteController(id) {
+  const { error } = await supabase.from("controllers").delete().eq("id", id);
+  if (error) throw error;
 }
 
 export async function updateStore(id, f) {
   const { error } = await supabase.from("stores").update({
     name: (f.name || "").trim(), number: (f.number || "").trim(), address: (f.address || "").trim(),
-    phone: (f.phone || "").trim(), controller: f.controller || "",
+    phone: (f.phone || "").trim(),
     elevation_ft: f.elevation === "" || f.elevation == null || !Number.isFinite(Number(f.elevation)) ? null : Math.round(Number(f.elevation)),
   }).eq("id", id);
   if (error) throw error;
@@ -107,7 +133,7 @@ export async function importReadings(storeId, rows, info = {}) {
   const groups = [...new Set(list.map((r) => r.group))];
 
   const [exR, exC] = await Promise.all([
-    supabase.from("racks").select("id,code,suction,condenser").eq("store_id", storeId),
+    supabase.from("racks").select("id,code,suction,condenser,controller_id").eq("store_id", storeId),
     supabase.from("cases").select("id,rack_id,code,name,controller_model,defrost").eq("store_id", storeId),
   ]);
   if (exR.error) throw exR.error;
@@ -121,6 +147,7 @@ export async function importReadings(storeId, rows, info = {}) {
         store_id: storeId, code: g, name: g === "UNGROUPED" ? "Ungrouped" : `Rack ${g}`,
         suction: info.racks?.[g]?.suction || oldRack[g]?.suction || "—",
         condenser: info.racks?.[g]?.condenser || oldRack[g]?.condenser || "—",
+        controller_id: info.controllerId || oldRack[g]?.controller_id || null,
       })),
       { onConflict: "store_id,code" }
     )

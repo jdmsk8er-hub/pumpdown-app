@@ -1,8 +1,8 @@
 export const PLAN_COLORS = { technician: "#38BDF8", supervisor: "#8B5CF6", contractor: "#E83FB0" };
 export const ROLE_LABEL = { technician: "Technician", supervisor: "Supervisor", contractor: "Contractor" };
 export const PLANS = [
-  { id: "technician", name: "Technician", price: "9.99",  limit: 5,  seats: "Just you",                      storesNote: "Up to 5 stores",                    blurb: "For the solo tech running a route." },
-  { id: "supervisor", name: "Supervisor", price: "24.99", limit: 15, seats: "You + 3 invited technicians",   storesNote: "15 stores shared across your team", blurb: "For leads covering a bigger territory.", popular: true },
-  { id: "contractor", name: "Contractor", price: "50",    limit: 50, seats: "2 supervisors + 10 technicians", storesNote: "50 stores shared across your team", blurb: "For fleets and service contractors." },
+  { id: "technician", name: "Technician", price: "9.99",  limit: 5,  seats: "Just you",                      storesNote: "Up to 5 locations",                    blurb: "For the solo tech running a route." },
+  { id: "supervisor", name: "Supervisor", price: "24.99", limit: 15, seats: "You + 3 invited technicians",   storesNote: "15 locations shared across your team", blurb: "For leads covering a bigger territory.", popular: true },
+  { id: "contractor", name: "Contractor", price: "50",    limit: 50, seats: "2 supervisors + 10 technicians", storesNote: "50 locations shared across your team", blurb: "For fleets and service contractors." },
 ];
 export const planById = (id) => PLANS.find((p) => p.id === id);

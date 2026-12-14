@@ -15,7 +15,7 @@ function TrialBar({ profile }) {
   const ended = ms <= 0;
   return (
     <div style={{ background: ended ? "#3A1020" : "#1B1238", color: ended ? P.crit : P.cyan, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>
-      {ended ? "Your free trial has ended. You can still view your data, but adding stores is paused." : `Free trial: ${days} day${days === 1 ? "" : "s"} left`}
+      {ended ? "Your free trial has ended. You can still view your data, but adding locations is paused." : `Free trial: ${days} day${days === 1 ? "" : "s"} left`}
     </div>
   );
 }
