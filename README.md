@@ -36,3 +36,15 @@ Run `pumpdown-migration-v9.sql` in the Supabase SQL editor (safe to repeat), the
   `update public.profiles set extra_locations = 10 where id = '<contractor id>';` — also `extra_circuits`, `extra_supervisors`, `extra_seats` (technicians).
 - See who asked for space: `select * from public.join_requests where space_requested_at is not null and status = 'pending';`
 - UI lives in `src/JoinTeam.jsx` (consent + waiting banner) and the Team / Member / Leave screens in `src/App.jsx`.
+
+## v10 — Team page for everyone, promo codes, Terms & Privacy
+Run `pumpdown-migration-v10.sql` first (safe to repeat), then upload this folder's contents.
+
+- **Team page** is in the menu for everyone. Technicians see the people above them and the technicians beside them (names and roles only), and "Leave this team" lives there. Anyone above a person can remove them from their member page.
+- **Promo codes** give free access with no card and no trial clock (`profiles.comped`). Make codes in the Supabase SQL editor:
+  `select * from public.make_promo_codes('supervisor', 5, 'Tech friends', 1);`  (plan, how many, a note, uses per code)
+  Stop a code: `update public.promo_codes set active = false where code = 'PD-XXXX-XXXX';`
+  Take free access away: `update public.profiles set comped = false, plan = null, subscription_status = 'incomplete' where id = '<user id>';`
+  See who used what: `select * from public.promo_redemptions;`
+- **Terms and Privacy** are static pages in `public/terms.html` and `public/privacy.html` (served at /terms.html and /privacy.html). The effective date and contact email are in `src/legal.js` and at the top of each page. New sign-ups tick a box; existing users see a one-time "I agree" screen. Bump `TERMS_VERSION` in `src/legal.js` to make everyone re-accept after a real change.
+- The contact email in the legal pages is support@pumpdownrefrigeration.net. Make sure that address actually receives mail before launch.

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { supabase } from "./supabase.js";
 import { P, F, FB, card, inp, lbl, primary, DotWave } from "./App.jsx";
 import { PLANS } from "./plans.js";
+import { TERMS_VERSION } from "./legal.js";
 
 const TINTS = { technician: P.cyan, supervisor: P.violet, contractor: P.magenta };
 
@@ -39,6 +40,7 @@ export function AuthScreen() {
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
 
+  const [agree, setAgree] = useState(false);
   const switchMode = (m) => { setMode(m); setErr(""); setInfo(""); };
 
   const submit = async (e) => {
@@ -53,6 +55,7 @@ export function AuthScreen() {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (error) throw error;
       } else {
+        if (!agree) throw new Error("Please agree to the Terms and Privacy Policy to create your account.");
         const name = username.trim();
         if (!/^[A-Za-z0-9_]{3,24}$/.test(name)) throw new Error("Username must be 3–24 letters, numbers or underscores.");
         if (password.length < 8) throw new Error("Password must be at least 8 characters.");
@@ -62,7 +65,7 @@ export function AuthScreen() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: invite ? { username: name, invite } : { username: name }, emailRedirectTo: window.location.origin },
+          options: { data: invite ? { username: name, invite, terms: TERMS_VERSION } : { username: name, terms: TERMS_VERSION }, emailRedirectTo: window.location.origin },
         });
         if (error) throw error;
         // With email confirmation on, there is no session yet.
@@ -99,6 +102,12 @@ export function AuthScreen() {
           </div>
         )}
 
+        {mode === "signup" && (
+          <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 13, color: P.txt, cursor: "pointer" }}>
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>I'm 18 or older and agree to the <a href="/terms.html" target="_blank" rel="noopener" style={{ color: P.cyan }}>Terms of Service</a> and <a href="/privacy.html" target="_blank" rel="noopener" style={{ color: P.cyan }}>Privacy Policy</a>.</span>
+          </label>
+        )}
         {err && <div style={{ color: P.crit, fontSize: 13 }}>{err}</div>}
         {info && <div style={{ color: P.green, fontSize: 13 }}>{info}</div>}
 
@@ -122,6 +131,15 @@ export function AuthScreen() {
 export function PackagePicker({ username, onChosen, onSignOut }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  const [promo, setPromo] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const applyPromo = async () => {
+    setErr(""); setPromoBusy(true);
+    const { error } = await supabase.rpc("redeem_code", { p_code: promo });
+    if (error) { setErr(error.message); setPromoBusy(false); return; }
+    await onChosen();
+    setPromoBusy(false);
+  };
 
   const choose = async (id) => {
     setErr(""); setBusy(id);
@@ -160,10 +178,18 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
         ); })}
       </div>
 
+      <div style={{ ...card, padding: 14, maxWidth: 440, margin: "18px auto 0" }}>
+        <label style={lbl}>Have a promo code?</label>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input style={inp} value={promo} onChange={(e) => setPromo(e.target.value)} placeholder="PD-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off" />
+          <button disabled={promoBusy || promo.trim().length < 4} onClick={applyPromo} style={{ ...primary, whiteSpace: "nowrap", opacity: promoBusy || promo.trim().length < 4 ? 0.5 : 1 }}>{promoBusy ? "Checking…" : "Apply"}</button>
+        </div>
+      </div>
       {err && <div style={{ color: P.crit, fontSize: 13, textAlign: "center", marginTop: 14 }}>{err}</div>}
       <div style={{ textAlign: "center", color: P.pewter, fontSize: 12, marginTop: 18 }}>
         Beta: no card is needed during testing. Payments turn on before launch.
       </div>
+      <div style={{ textAlign: "center", color: P.pewter, fontSize: 12, marginTop: 10 }}><a href="/terms.html" target="_blank" rel="noopener" style={{ color: P.dim }}>Terms</a> · <a href="/privacy.html" target="_blank" rel="noopener" style={{ color: P.dim }}>Privacy</a></div>
       <div style={{ textAlign: "center", marginTop: 10 }}>
         <a href="#" onClick={(e) => { e.preventDefault(); onSignOut(); }} style={{ color: P.dim, fontSize: 13 }}>Sign out</a>
       </div>

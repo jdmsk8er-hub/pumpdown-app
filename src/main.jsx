@@ -5,6 +5,8 @@ import { AuthScreen, PackagePicker } from "./Auth.jsx";
 import { supabase } from "./supabase.js";
 import { myJoinRequest } from "./db.js";
 import { JoinConsent, JoinWaiting } from "./JoinTeam.jsx";
+import { TermsGate } from "./TermsGate.jsx";
+import { TERMS_VERSION } from "./legal.js";
 
 function Loading({ text = "LOADING…" }) {
   return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
@@ -97,6 +99,17 @@ function Root() {
   }, [profile?.parent_id, inviteCode]);
   const needsConsent = solo && !!inviteCode && !consentDone && !waitReq;
 
+  // Terms: people who ticked the box at sign-up are recorded automatically; everyone else sees a short gate
+  const needsTerms = !!profile && profile.terms_version !== TERMS_VERSION;
+  const signedUpWithTerms = session?.user?.user_metadata?.terms === TERMS_VERSION;
+  const [termsTried, setTermsTried] = useState(false);
+  const [termsFailed, setTermsFailed] = useState(false);
+  useEffect(() => {
+    if (!needsTerms || !signedUpWithTerms || termsTried) return;
+    setTermsTried(true);
+    supabase.rpc("accept_terms", { p_version: TERMS_VERSION }).then(({ error }) => { if (error) setTermsFailed(true); else loadProfile(uid); });
+  }, [needsTerms, signedUpWithTerms, termsTried]);
+
   const signOut = () => supabase.auth.signOut();
 
   if (session === undefined) return <Loading />;
@@ -111,6 +124,7 @@ function Root() {
       </div>
     );
   }
+  if (needsTerms) return signedUpWithTerms && !termsFailed ? <Loading /> : <TermsGate onAccepted={() => loadProfile(uid)} onSignOut={signOut} />;
   if (canJoin || joining) return <Loading text="JOINING YOUR TEAM…" />;
   if (needsConsent) {
     return <JoinConsent code={inviteCode} onDone={(joined) => { if (joined) { window.location.reload(); return; } setConsentDone(true); loadWait(); loadProfile(uid); }} />;

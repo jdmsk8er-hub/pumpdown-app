@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
 import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
+import { CONTACT_EMAIL } from "./legal.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
@@ -202,7 +203,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
   const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
-  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState(""); const [joinReqs,setJoinReqs]=useState([]); const [joinMsg,setJoinMsg]=useState(""); const [joinBusy,setJoinBusy]=useState(""); const [removeAsk,setRemoveAsk]=useState(false); const [leaveBusy,setLeaveBusy]=useState(false); const [leaveMsg,setLeaveMsg]=useState("");
+  const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState(""); const [joinReqs,setJoinReqs]=useState([]); const [joinMsg,setJoinMsg]=useState(""); const [joinBusy,setJoinBusy]=useState(""); const [removeAsk,setRemoveAsk]=useState(false); const [promoCode,setPromoCode]=useState(""); const [promoBusy,setPromoBusy]=useState(false); const [leaveBusy,setLeaveBusy]=useState(false); const [leaveMsg,setLeaveMsg]=useState("");
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
@@ -593,15 +594,24 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <Wrap>
         <Crumb path={["Package"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Your package</div>
-        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>
+        {profile?.comped
+          ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${P.green}`, fontSize:13, color:P.txt }}><b style={{ color:P.green }}>FREE ACCESS</b> · You have the {planById(cur)?.name||"current"} package at no charge. To change it, email {CONTACT_EMAIL}.</div>
+          : <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>}
         <div style={{ display:"grid", gap:12 }}>
           {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur; return (
             <div key={p.id} style={{ ...card, padding:16, borderLeft:`4px solid ${col}`, borderColor:on?col:undefined }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost }}>{p.name}</span><span style={{ fontFamily:FM, color:col }}>${p.price}/mo</span></div>
               <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.seats} · AI assistant included</div>
-              {on ? <span style={badge(col)}>CURRENT PLAN</span> : <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>}
+              {on ? <span style={badge(col)}>CURRENT PLAN</span> : profile?.comped ? null : <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>}
             </div>); })}
         </div>
+        {!profile?.comped && <div style={{ ...card, padding:14, marginTop:14 }}>
+          <label style={lbl}>Have a promo code?</label>
+          <div style={{ display:"flex", gap:8 }}>
+            <input style={inp} value={promoCode} onChange={e=>setPromoCode(e.target.value)} placeholder="PD-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off"/>
+            <button disabled={promoBusy||promoCode.trim().length<4} onClick={async()=>{ setPromoBusy(true); setPlanMsg(""); const { error }=await supabase.rpc("redeem_code",{ p_code:promoCode }); if(error){ setPlanMsg(error.message); setPromoBusy(false); return; } setPromoCode(""); await refreshProfile?.(); await reload(); setPromoBusy(false); back(); }} style={{ ...primary, whiteSpace:"nowrap", opacity:(promoBusy||promoCode.trim().length<4)?.5:1 }}>{promoBusy?"Checking…":"Apply"}</button>
+          </div>
+        </div>}
         {planMsg && <div style={{ color:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
       </Wrap>
     );
@@ -628,7 +638,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <div onClick={()=>go({screen:"member",memberId:m.id})} className="glow" style={{ ...card, width:136, minHeight:128, padding:"12px 8px 10px", display:"flex", flexDirection:"column", alignItems:"center", gap:5, cursor:"pointer", textAlign:"center", borderTop:`3px solid ${col}`, boxShadow:m.id===me.id?`0 0 0 1px ${col}77`:undefined }}>
         <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:13, color:P.bg0, background:`linear-gradient(135deg, ${col}, ${P.pink})` }}>{m.username.slice(0,2).toUpperCase()}</div>
         <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{m.username}{m.id===me.id?" (you)":""}</div>
-        <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[m.role]||"Member"} · {n} location{n===1?"":"s"}</div>
+        <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[m.role]||"Member"}{(m.relation==="me"||m.relation==="below")?` · ${n} location${n===1?"":"s"}`:""}</div>
         <div style={{ flex:1 }}/>{chip("ACTIVE",P.green)}
       </div>); };
     const pendingBubble=i=>(
@@ -651,7 +661,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <Wrap>
         <Crumb path={["Team"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Team</div>
-        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{me?.role==="contractor"?"Your supervisors and technicians, and the locations they maintain.":"Your technicians and the locations they maintain."}{pl?` Your package: ${pl.seats}.`:""}</div>
+        <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{(canSup||canTech)?(me?.role==="contractor"?"Your supervisors and technicians, and the locations they maintain.":"Your technicians and the locations they maintain.")+(pl?` Your package: ${pl.seats}.`:""):"The people above you and the technicians beside you. You can see names and roles only."}</div>
         {joinReqs.length>0 && <>
           <div style={head}>JOIN REQUESTS · {joinReqs.length}</div>
           {joinReqs.map(r=>{ const ovr=(r.over||[]); const busy=joinBusy===r.id; const lab={ locations:"locations", circuits:"circuits", supervisors:"supervisor seats", technicians:"technician seats" };
@@ -675,7 +685,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         </>}
         {joinMsg && <div style={{ fontSize:13, color:P.cyan, marginBottom:12 }}>{joinMsg}</div>}
         <div id="team-tree" style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:6 }}>{roots.map(tree)}</div>
-        <div style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
+        {(canSup||canTech) && <><div style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
         <div style={{ ...card, padding:15, marginBottom:14 }}>
           <label style={lbl}>Who is this for? (optional)</label>
           <input style={inp} value={invLabel} onChange={e=>setInvLabel(e.target.value)} placeholder="e.g. Johnny Appleseed"/>
@@ -709,7 +719,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 {typeof navigator!=="undefined" && navigator.share && <button onClick={()=>{ navigator.share({ title:"Pumpdown Refrigeration invite", text:msg, url:L }).catch(()=>{}); }} style={seg(false)}>Share…</button>}
               </div>
             </div>; })()}
-        </div>
+        </div></>}
+        {me?.parent_id && <div style={{ marginTop:22, paddingTop:14, borderTop:`1px solid ${P.line}` }}>
+          <button onClick={()=>{ setLeaveMsg(""); go({screen:"leave"}); }} style={{ background:"none", border:"none", color:P.dim, fontSize:13, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Leave this team</button>
+        </div>}
       </Wrap>
     );
   };
@@ -740,13 +753,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {leaveMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{leaveMsg}</div>}
           </div>}
         </div>}
-        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+        {!(m.relation==="me"||m.relation==="below") && <div style={{ ...card, padding:"14px 16px", color:P.dim, fontSize:13 }}>Read only. You can see this person's name and role. Their locations aren't shared with you.</div>}
+        {(m.relation==="me"||m.relation==="below") && <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
           <div style={head}>LOCATIONS · {theirs.length}</div>
           <button onClick={()=>go({screen:"addloc",ownerId:m.id})} style={{ ...primary, padding:"6px 13px", marginBottom:8 }}>+ Add location</button>
-        </div>
-        {theirs.length===0 && <div style={{ ...card, padding:"20px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>No locations yet.</div>}
+        </div>}
+        {(m.relation==="me"||m.relation==="below") && theirs.length===0 && <div style={{ ...card, padding:"20px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>No locations yet.</div>}
         <div style={{ display:"grid", gap:10 }}>
-          {theirs.map(s=>{ const f=flags(s); return <div key={s.id} onClick={()=>go({screen:"store",storeId:s.id})} className="glow" style={{ ...card, padding:"12px 14px", cursor:"pointer", borderLeft:`4px solid ${f.crit?P.crit:f.warn?P.amber:P.green}`, display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{s.name} <span style={{ color:P.dim, fontSize:12 }}>{s.number}</span></span><span style={{ fontSize:12, color:P.dim }}>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"nominal"}</span></div>; })}
+          {(m.relation==="me"||m.relation==="below") && theirs.map(s=>{ const f=flags(s); return <div key={s.id} onClick={()=>go({screen:"store",storeId:s.id})} className="glow" style={{ ...card, padding:"12px 14px", cursor:"pointer", borderLeft:`4px solid ${f.crit?P.crit:f.warn?P.amber:P.green}`, display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{s.name} <span style={{ color:P.dim, fontSize:12 }}>{s.number}</span></span><span style={{ fontSize:12, color:P.dim }}>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"nominal"}</span></div>; })}
         </div>
       </Wrap>
     );
@@ -1183,6 +1197,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             <div style={{ width:42, height:42, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.bg0, background:`linear-gradient(135deg, ${user.tint}, ${P.pink})` }}>{user.initials}</div>
             <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
             <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
+            <div style={{ marginTop:12, fontSize:11.5, color:P.pewter }}><a href="/terms.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Terms</a> · <a href="/privacy.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Privacy</a></div>
           </div>
           {!profile?.plan && profile?.parent_id && <div style={{ ...card, borderLeft:`4px solid ${PLAN_COLORS[profile.role]||P.cyan}`, padding:"12px 14px", marginBottom:12 }}>
             <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{ROLE_LABEL[profile.role]||"Member"}</div>
@@ -1194,7 +1209,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
               <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
             </div>; })()}
-          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],...((profile?.role==="supervisor"||profile?.role==="contractor")?[["Team", ()=>{ go({screen:"team"}); setDrawer(false); }]]:[]),["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],...(profile?.parent_id?[["Leave team", ()=>{ setLeaveMsg(""); go({screen:"leave"}); setDrawer(false); }]]:[])].map(([t,fn])=>(
+          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }]] .map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>
