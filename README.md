@@ -76,3 +76,6 @@ Run `pumpdown-migration-v10.sql` first (safe to repeat), then upload this folder
 
 ## v12 — notification bell
 Run `pumpdown-migration-v12.sql` first (adds `note_reads`, safe to run twice). The bell now has **Alarms** and **Recent notes** (notes your teammates added to cases in the last 14 days). Each has Acknowledge, Delete/Remove, Acknowledge all, and Clear all. Deleting an alarm is permanent for the whole team. Removing a note only clears it from your own bell; the note stays on the case. Acknowledged/removed notes are remembered per person.
+
+## v13 — blizzard background
+The dot-wave background is now a drifting blizzard that swarms around the cursor (or your finger on a phone). It pauses when the tab is hidden and shows a still frame if the device asks for reduced motion. No SQL needed; v13 includes everything in v12.
