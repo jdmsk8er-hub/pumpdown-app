@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
+import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, ackAlarms, deleteAlarms, loadRecentNotes, setNoteStates, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL, SEAT_PRICE, TOPUP_PRICE, TOPUP_ANSWERS } from "./plans.js";
 import { CONTACT_EMAIL } from "./legal.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
@@ -68,7 +68,7 @@ function brain(qRaw, stores, alarms, msgs){
   }
   if(q.includes("overnight")||q.includes("chang")||q.includes("away")||q.includes("night")){
     const act=alarms.filter(a=>a.state==="active");
-    return { text:`Overnight: ${act.length} active alarm(s), ${alarms.filter(a=>a.state==="cleared").length} cleared, ${msgs.length} tech hand-off(s).\n${act.map(a=>`• ${a.store}: ${a.text}`).join("\n")}` };
+    return { text:`Overnight: ${act.length} active alarm(s), ${alarms.filter(a=>a.state==="cleared").length} cleared, ${msgs.filter(m=>!m.ack).length} new note(s) from your team.\n${act.map(a=>`• ${a.store}: ${a.text}`).join("\n")}` };
   }
   const st=stores.find(s=>q.includes(s.name.toLowerCase()));
   if(st){ const b=bad.filter(x=>x.s.id===st.id);
@@ -191,7 +191,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [editMode,setEditMode]=useState("view");
   const [unitTab,setUnitTab]=useState("overview");
   const [notifTab,setNotifTab]=useState("alarms");
-  const [ackView,setAckView]=useState(false);
+  const [ackView,setAckView]=useState(false); const [clearAsk,setClearAsk]=useState(false); const [notifErr,setNotifErr]=useState("");
   const [partForm,setPartForm]=useState({cat:"belts",spec:"",qty:"1"});
   const [newTech,setNewTech]=useState({name:"",role:"",email:""});
   const [newStore,setNewStore]=useState({number:"",name:"",address:"",phone:""});
@@ -221,7 +221,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const aRtu   = aStore?.rtus?.find(u=>u.id===node.rtuId);
   const unread = alarms.filter(a=>!a.ack&&a.state==="active").length + msgs.filter(m=>!m.ack).length;
 
-  useEffect(()=>{ setUnitTab("overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
+  useEffect(()=>{ setUnitTab(node.tab==="updates"?"updates":"overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
 
   const historyFor = c => histories[c.dbId]||[];
   const caseData = useMemo(()=>{
@@ -260,7 +260,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const askCase=id=>{ setAiOpen(true); send(`what's wrong with ${id}`); };
   const mic=()=>{ try{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR) return; const r=new SR(); r.lang="en-US"; r.interimResults=false; r.onresult=e=>setChatIn(e.results[0][0].transcript); r.start(); }catch(e){} };
 
-  const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setHistories({}); loadCircuitStatus().then(setCircuit).catch(()=>{}); setAlarms(await loadAlarms(st)); setTeam(await loadTeam().catch(()=>[])); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your locations."); } setLoading(false); };
+  const reload=async()=>{ try{ const st=await loadStores(); setStores(st); setHistories({}); loadCircuitStatus().then(setCircuit).catch(()=>{}); setAlarms(await loadAlarms(st)); loadRecentNotes(st,profile?.id).then(setMsgs).catch(()=>{}); setTeam(await loadTeam().catch(()=>[])); setLoadErr(""); }catch(e){ setLoadErr(e.message||"Couldn't load your locations."); } setLoading(false); };
   useEffect(()=>{ reload(); },[profile?.id]);
   useEffect(()=>{ if(aiOpen) loadAiStatus().then(setAiStatus).catch(()=>{}); },[aiOpen]);
   useEffect(()=>{ if(node.screen!=="case"||!aRack) return; const ids=aRack.cases.map(c=>c.dbId).filter(id=>!(id in histories)); if(!ids.length) return; let live=true; loadHistory(ids).then(h=>{ if(live) setHistories(p=>({...p,...h})); }).catch(()=>{}); return ()=>{ live=false; }; },[node.screen,node.storeId,node.rackId,stores]);
@@ -1016,39 +1016,57 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Notifications = () => {
     const isA=notifTab==="alarms"; const src=isA?alarms:msgs;
     const acked=src.filter(n=>n.ack), list=ackView?acked:src.filter(n=>!n.ack);
-    const ackOne=id=>{ if(isA){ ackAlarm(id); setAlarms(a=>a.map(x=>x.id===id?{...x,ack:true}:x)); } else setMsgs(m=>m.map(x=>x.id===id?{...x,ack:true}:x)); };
-    const openTarget=n=>{ if(isA){ go({screen:"case",storeId:n.storeId,rackId:n.rackId,caseId:n.caseId}); } else if(n.storeId){ go({screen:"store",storeId:n.storeId}); } };
+    const unackIds=src.filter(n=>!n.ack).map(n=>n.id), listIds=list.map(n=>n.id);
+    const fail=e=>{ setNotifErr(e?.message||"That didn't work. Try again."); };
+    const setAck=(ids)=>{ const set=new Set(ids); if(isA) setAlarms(a=>a.map(x=>set.has(x.id)?{...x,ack:true}:x)); else setMsgs(m=>m.map(x=>set.has(x.id)?{...x,ack:true}:x)); };
+    const drop=(ids)=>{ const set=new Set(ids); if(isA) setAlarms(a=>a.filter(x=>!set.has(x.id))); else setMsgs(m=>m.filter(x=>!set.has(x.id))); };
+    const ackIds=async(ids)=>{ if(!ids.length) return; setNotifErr(""); try{ if(isA) await ackAlarms(ids); else await setNoteStates(ids,"ack"); setAck(ids); }catch(e){ fail(e); } };
+    const delIds=async(ids)=>{ if(!ids.length) return; setNotifErr(""); try{ if(isA) await deleteAlarms(ids); else await setNoteStates(ids,"hidden"); drop(ids); }catch(e){ fail(e); } setClearAsk(false); };
+    const openTarget=n=>{ if(isA){ go({screen:"case",storeId:n.storeId,rackId:n.rackId,caseId:n.caseId}); } else if(n.target){ go({ ...n.target, tab:"updates" }); if(!n.ack) ackIds([n.id]); } };
+    const tabBtn=(key,label,col,count)=><button onClick={()=>{ setNotifTab(key); setAckView(false); setClearAsk(false); setNotifErr(""); }} style={{ ...seg(notifTab===key,col), flex:1 }}>{label} {count?`(${count})`:""}</button>;
     return (
       <Wrap>
         <Crumb path={["Notifications"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:14 }}>Notifications</div>
         <div style={{ display:"flex", gap:8, marginBottom:12 }}>
-          <button onClick={()=>{setNotifTab("alarms");setAckView(false);}} style={{ ...seg(isA,P.crit), flex:1 }}>Alarms {alarms.filter(a=>!a.ack).length?`(${alarms.filter(a=>!a.ack).length})`:""}</button>
-          <button onClick={()=>{setNotifTab("messages");setAckView(false);}} style={{ ...seg(!isA,P.cyan), flex:1 }}>Tech messages {msgs.filter(m=>!m.ack).length?`(${msgs.filter(m=>!m.ack).length})`:""}</button>
+          {tabBtn("alarms","Alarms",P.crit,alarms.filter(a=>!a.ack).length)}
+          {tabBtn("messages","Recent notes",P.cyan,msgs.filter(m=>!m.ack).length)}
         </div>
-        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
-          <span style={{ fontSize:12, color:P.dim, fontFamily:F, letterSpacing:.5 }}>{ackView?"ACKNOWLEDGED":"ACTIVE & UNREAD"}</span>
-          <button onClick={()=>setAckView(v=>!v)} style={seg(false)}>{ackView?"← Back to active":`Acknowledged (${acked.length})`}</button>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 }}>
+          <span style={{ fontSize:12, color:P.dim, fontFamily:F, letterSpacing:.5 }}>{ackView?"ACKNOWLEDGED":isA?"ACTIVE & UNREAD":"NEW"}</span>
+          <button onClick={()=>{ setAckView(v=>!v); setClearAsk(false); }} style={seg(false)}>{ackView?"← Back":`Acknowledged (${acked.length})`}</button>
         </div>
+        {list.length>0 && <div style={{ display:"flex", gap:8, marginBottom:12 }}>
+          {!ackView && <button onClick={()=>ackIds(unackIds)} style={{ ...seg(false), flex:1 }}>Acknowledge all</button>}
+          {!clearAsk
+            ? <button onClick={()=>setClearAsk(true)} style={{ ...seg(false), flex:1 }}>{isA?"Delete all":"Clear all"}</button>
+            : <button onClick={()=>delIds(listIds)} style={{ ...seg(true,P.crit), flex:1 }}>{isA?`Delete ${list.length}? Tap to confirm`:`Clear ${list.length}? Tap to confirm`}</button>}
+        </div>}
+        {clearAsk && <div style={{ fontSize:11.5, color:P.dim, margin:"-4px 0 10px" }}>{isA?"This permanently deletes these alarms for your whole team.":"This only clears them from your bell. The notes stay on their cases."} <span onClick={()=>setClearAsk(false)} style={{ textDecoration:"underline", cursor:"pointer" }}>Cancel</span></div>}
+        {notifErr && <div style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{notifErr}</div>}
         {list.map(n=>{ const col=isA?sCol(n.sev):P.cyan;
           return (
-            <div key={n.id} onClick={()=>openTarget(n)} className="glow" style={{ ...card, borderLeft:`3px solid ${n.ack?P.line:col}`, opacity:n.ack?.6:1, padding:"12px 15px", marginBottom:10, cursor:"pointer" }}>
+            <div key={n.id} onClick={()=>openTarget(n)} className="glow" style={{ ...card, borderLeft:`3px solid ${n.ack?P.line:col}`, opacity:n.ack?.65:1, padding:"12px 15px", marginBottom:10, cursor:"pointer" }}>
               <div style={{ display:"flex", justifyContent:"space-between", gap:8, marginBottom:4, alignItems:"center" }}>
-                <span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:n.ack?P.dim:col, letterSpacing:.3 }}>{isA?n.store:n.who}</span>
+                <span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:n.ack?P.dim:col, letterSpacing:.3 }}>{isA?n.store:`${nameOf(n.authorId)} · ${n.unit}`}</span>
                 <div style={{ display:"flex", alignItems:"center", gap:8 }}>
                   {isA && <span style={{ fontSize:10, fontWeight:700, fontFamily:F, letterSpacing:.8, padding:"1px 7px", borderRadius:6, color:n.state==="active"?P.crit:P.green, background:(n.state==="active"?P.crit:P.green)+"1A", border:`1px solid ${(n.state==="active"?P.crit:P.green)}55` }}>{n.state==="active"?"ACTIVE":"CLEARED"}</span>}
                   <span style={{ fontSize:11, color:P.pewter, fontFamily:FM }}>{n.time}</span>
                 </div>
               </div>
-              <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>{n.text}</div>
-              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:9 }}>
-                <span style={{ fontSize:11, color:P.dim }}>{isA?"Tap to open case":n.storeId?"Tap to open location":""}</span>
-                {!n.ack && <button onClick={e=>{ e.stopPropagation(); ackOne(n.id); }} style={seg(false)}>Acknowledge</button>}
-                {n.ack && <span style={{ fontSize:11, color:P.green, fontFamily:F, letterSpacing:.5 }}>Acknowledged</span>}
+              {!isA && <div style={{ fontSize:11.5, color:P.dim, marginBottom:3 }}>{n.store}</div>}
+              <div style={{ fontSize:13, color:P.txt, lineHeight:1.5, ...(isA?{}:{ display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }) }}>{n.text||(n.photo?"Sent a photo":"")}{!isA&&n.photo&&n.text?"  📷":""}</div>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:9, gap:8 }}>
+                <span style={{ fontSize:11, color:P.dim }}>{isA?"Tap to open case":"Tap to read it"}</span>
+                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                  {n.ack && <span style={{ fontSize:11, color:P.green, fontFamily:F, letterSpacing:.5 }}>Acknowledged</span>}
+                  {!n.ack && <button onClick={e=>{ e.stopPropagation(); ackIds([n.id]); }} style={seg(false)}>Acknowledge</button>}
+                  <button onClick={e=>{ e.stopPropagation(); delIds([n.id]); }} style={seg(false)}>{isA?"Delete":"Remove"}</button>
+                </div>
               </div>
             </div>
           ); })}
-        {list.length===0 && <div style={{ textAlign:"center", color:P.dim, padding:"40px 0" }}>{ackView?"No acknowledged items.":"Nothing active — you're clear."}</div>}
+        {list.length===0 && <div style={{ textAlign:"center", color:P.dim, padding:"40px 0" }}>{ackView?"Nothing acknowledged.":isA?"Nothing active, you're clear.":"No new notes from your team."}</div>}
       </Wrap>
     );
   };

@@ -73,3 +73,6 @@ Run `pumpdown-migration-v10.sql` first (safe to repeat), then upload this folder
 **Terms/Privacy** were rewritten for Pumpdown Software LLC and billing (version `2026-12-15`, everyone re-accepts on next sign-in). Have a flat-fee lawyer or the Colorado SBDC look at them before going live.
 
 **Don't** re-run `pumpdown-setup.sql` once real customers exist. It drops and rebuilds everything.
+
+## v12 — notification bell
+Run `pumpdown-migration-v12.sql` first (adds `note_reads`, safe to run twice). The bell now has **Alarms** and **Recent notes** (notes your teammates added to cases in the last 14 days). Each has Acknowledge, Delete/Remove, Acknowledge all, and Clear all. Deleting an alarm is permanent for the whole team. Removing a note only clears it from your own bell; the note stays on the case. Acknowledged/removed notes are remembered per person.

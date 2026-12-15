@@ -196,6 +196,47 @@ export async function loadAlarms(stores) {
 export async function ackAlarm(id) {
   await supabase.from("alarms").update({ acked: true }).eq("id", id);
 }
+export async function ackAlarms(ids) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await supabase.from("alarms").update({ acked: true }).in("id", ids.slice(i, i + 100));
+    if (error) throw error;
+  }
+}
+export async function deleteAlarms(ids) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await supabase.from("alarms").delete().in("id", ids.slice(i, i + 100));
+    if (error) throw error;
+  }
+}
+
+// ---- Recent notes from teammates (the bell). Your own notes never show here. ----
+// ack/hidden are kept per person in note_reads (v12); "hidden" only removes it from YOUR bell, the note stays on the case.
+export async function loadRecentNotes(stores, myId) {
+  const since = new Date(Date.now() - 14 * 864e5).toISOString();
+  const { data, error } = await supabase.from("case_updates").select("id,store_id,unit_kind,unit_id,author_id,body,photo_path,created_at")
+    .neq("author_id", myId).gte("created_at", since).order("created_at", { ascending: false }).limit(60);
+  if (error) throw error;
+  const rows = data || [];
+  if (!rows.length) return [];
+  const { data: st } = await supabase.from("note_reads").select("update_id,state").in("update_id", rows.map((r) => r.id));
+  const stateOf = Object.fromEntries((st || []).map((x) => [x.update_id, x.state]));
+  const units = {};
+  stores.forEach((s) => {
+    (s.racks || []).forEach((r) => (r.cases || []).forEach((c) => { units[c.dbId] = { label: c.id, node: { screen: "case", storeId: s.id, rackId: r.id, caseId: c.id }, store: s.name }; }));
+    (s.rtus || []).forEach((u) => { units[u.dbId] = { label: u.name || u.id, node: { screen: "rtu", storeId: s.id, rtuId: u.id }, store: s.name }; });
+  });
+  return rows.filter((r) => stateOf[r.id] !== "hidden" && units[r.unit_id]).map((r) => {
+    const u = units[r.unit_id];
+    return { id: r.id, authorId: r.author_id, text: r.body || "", photo: !!r.photo_path, store: u.store, unit: u.label, target: u.node,
+      at: new Date(r.created_at).getTime(), time: new Date(r.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }), ack: stateOf[r.id] === "ack" };
+  });
+}
+export async function setNoteStates(ids, state) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await supabase.from("note_reads").upsert(ids.slice(i, i + 100).map((id) => ({ update_id: id, state })), { onConflict: "user_id,update_id" });
+    if (error) throw error;
+  }
+}
 
 export async function updateCase(dbId, f) {
   const patch = {
