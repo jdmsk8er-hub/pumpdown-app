@@ -132,62 +132,78 @@ B06b Produce,41,36
 B07a Frozen Food,-2,-5
 B07b Ice Cream,-9,-10`;
 
-// ── interactive blizzard background: smooth chaotic snow that gets pulled toward your cursor / finger ──
-// (kept the name DotWave so existing imports keep working)
+// ── interactive blizzard background ───────────────────────────────────────────────
+// Tens of thousands of tiny flakes drifting in a slow wind. The whole field circles the pointer (or the screen
+// center when there's no pointer) and gets pulled toward it while it moves. Kept the name DotWave so imports still work.
+// Flakes live in typed arrays and are painted straight into a pixel buffer, so it stays smooth. Phones get fewer flakes,
+// and it trims the count by itself if a device can't keep up.
 function DotWave(){
   const ref=useRef(null);
   useEffect(()=>{
     const c=ref.current; if(!c) return; const ctx=c.getContext("2d"); if(!ctx) return;
     const reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const dpr=Math.min(2,window.devicePixelRatio||1);
-    let W=0,H=0,raf=0,last=performance.now(),t=0,parts=[];
+    let W=0,H=0,raf=0,last=performance.now(),t=0,N=0,active=0,img=null,buf=null,R=300;
+    let X,Y,VX,VY,Z,PH,CORE,G,SW,AL,RGB,LIFE;
     const mouse={x:0,y:0,on:false,act:0}; const cen={x:0,y:0};
     const hx=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
     const tints=[hx(P.cyan),hx(P.violet),hx(P.pink)];
+    const pack=(r,g,b)=>((b<<16)|(g<<8)|r)>>>0;
+    const respawn=(i,fresh)=>{ X[i]=Math.random()*W; Y[i]=Math.random()*H; VX[i]=0; VY[i]=0; LIFE[i]=fresh?1:0; };
     const build=()=>{
-      W=c.offsetWidth; H=c.offsetHeight; c.width=W*dpr; c.height=H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
-      const n=Math.max(200,Math.min(1100,Math.round(W*H/1250)));
-      parts=Array.from({length:n},()=>{ const z=0.35+Math.random()*0.65; const tint=Math.random()<0.14?tints[(Math.random()*3)|0]:null;
-        return { x:Math.random()*W, y:Math.random()*H, vx:0, vy:0, z, r:0.7+z*1.5, a:0.24+z*0.52, ph:Math.random()*6.28, tint, core:6+Math.random()*80, sw:(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5), g:0.6+Math.random()*0.9 }; });
+      W=c.offsetWidth; H=c.offsetHeight; c.width=W; c.height=H;           // 1 pixel per CSS pixel keeps it fast; the page scales it
+      img=ctx.createImageData(W,H); buf=new Uint32Array(img.data.buffer);
+      const phone=W<700; N=Math.max(1500,Math.min(phone?5000:24000,Math.round(W*H/(phone?90:80)))); active=N;
+      X=new Float32Array(N); Y=new Float32Array(N); VX=new Float32Array(N); VY=new Float32Array(N); Z=new Float32Array(N); PH=new Float32Array(N);
+      CORE=new Float32Array(N); G=new Float32Array(N); SW=new Float32Array(N); AL=new Float32Array(N); RGB=new Uint32Array(N); LIFE=new Float32Array(N);
+      for(let i=0;i<N;i++){ const z=0.35+Math.random()*0.65; Z[i]=z; PH[i]=Math.random()*6.28; CORE[i]=6+Math.random()*80; G[i]=0.6+Math.random()*0.9;
+        SW[i]=(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5); AL[i]=0.16+z*0.4;
+        const tint=Math.random()<0.14?tints[(Math.random()*3)|0]:null; RGB[i]=tint?pack(tint[0]|0,tint[1]|0,tint[2]|0):pack(226,236,255);
+        respawn(i,true); }
+      cen.x=W/2; cen.y=H/2; R=Math.max(300,Math.min(560,W*0.36));
     };
-    build(); cen.x=W/2; cen.y=H/2;
+    build();
     const onResize=()=>build(); window.addEventListener("resize",onResize);
     const move=e=>{ if(mouse.on){ mouse.act=Math.min(1,mouse.act+Math.hypot(e.clientX-mouse.x,e.clientY-mouse.y)/220); } else mouse.act=Math.max(mouse.act,0.25); mouse.x=e.clientX; mouse.y=e.clientY; mouse.on=true; };
     const leave=()=>{ mouse.on=false; };
     window.addEventListener("pointermove",move); window.addEventListener("pointerdown",move);
     window.addEventListener("pointerup",leave); window.addEventListener("pointercancel",leave); document.addEventListener("pointerleave",leave); window.addEventListener("blur",leave);
-    const R=Math.max(300,Math.min(560,W*0.36));
+    let slow=0,frames=0;
     const step=(now)=>{
-      const dt=Math.min(2.2,(now-last)/16.667); last=now; t+=0.0045*dt;
+      const raw=now-last; const dt=Math.min(2.2,raw/16.667); last=now; t+=0.0045*dt;
+      // trim the flake count if this device is struggling (and only ever down, never flapping)
+      frames++; slow+=raw>26?1:0; if(frames>=90){ if(slow>45&&active>2500) active=Math.max(2500,(active*0.8)|0); frames=0; slow=0; }
       mouse.act*=Math.exp(-dt/45); if(!mouse.on) mouse.act*=Math.exp(-dt/20);
       { const tx2=mouse.on?mouse.x:W/2, ty2=mouse.on?mouse.y:H/2, ease=Math.min(1,(mouse.on?0.03:0.012)*dt); cen.x+=(tx2-cen.x)*ease; cen.y+=(ty2-cen.y)*ease; }
-      ctx.clearRect(0,0,W,H);
-      for(let i=0;i<parts.length;i++){
-        const p=parts[i];
-        // slow wind, plus a steady slow orbit around the pointer (or the screen center when there's no pointer)
-        // that covers the whole screen, so the snow keeps circling the cursor even when it sits still
-        const fx=(Math.sin(p.y*0.0042+t*5.0+p.ph*0.15)+Math.sin((p.x+p.y)*0.0021-t*3.1)*0.8)*0.35;
-        const fy=(Math.cos(p.x*0.0036-t*4.2)*0.7+Math.sin(p.y*0.0027+t*2.3)*0.5)*0.35;
-        const rx=p.x-cen.x, ry=p.y-cen.y, rr=Math.hypot(rx,ry)||1, ramp=Math.min(1,rr/220), inw=0.10*Math.min(1,rr/300);
-        const tx=-ry/rr*0.45*ramp-rx/rr*inw, ty=rx/rr*0.45*ramp-ry/rr*inw;
-        p.vx+=((fx+tx)*p.z-p.vx)*0.018*dt; p.vy+=((fy+ty)*p.z-p.vy)*0.018*dt;
-        if(mouse.on){
-          const dx=mouse.x-p.x, dy=mouse.y-p.y; const d=Math.hypot(dx,dy)||1; const nx=dx/d, ny=dy/d;
-          // quick chase while the pointer is moving
-          if(mouse.act>0.01 && d<R){ const k=(1-d/R); const pull=Math.sqrt(k)*k*0.012*mouse.act*dt; p.vx+=nx*pull*6.5*p.g; p.vy+=ny*pull*6.5*p.g; p.vx+=-ny*pull*1.5*p.sw; p.vy+=nx*pull*1.5*p.sw; }
-          // soft core so nothing piles into one dot
-          if(d<p.core){ const push=(1-d/p.core)*0.35*dt; p.vx-=nx*push; p.vy-=ny*push; }
+      buf.fill(0);
+      const act=mouse.act, mon=mouse.on, mx=mouse.x, my=mouse.y, cx=cen.x, cy=cen.y, tw0=t*40;
+      for(let i=0;i<active;i++){
+        let x=X[i], y=Y[i], vx=VX[i], vy=VY[i]; const z=Z[i], ph=PH[i];
+        const fx=(Math.sin(y*0.0042+t*5.0+ph*0.15)+Math.sin((x+y)*0.0021-t*3.1)*0.8)*0.35;
+        const fy=(Math.cos(x*0.0036-t*4.2)*0.7+Math.sin(y*0.0027+t*2.3)*0.5)*0.35;
+        const rx=x-cx, ry=y-cy, rr=Math.sqrt(rx*rx+ry*ry)||1, ramp=rr<220?rr/220:1, inw=0.03*(rr<300?rr/300:1);
+        vx+=((fx+(-ry/rr*0.45*ramp-rx/rr*inw))*z-vx)*0.018*dt; vy+=((fy+(rx/rr*0.45*ramp-ry/rr*inw))*z-vy)*0.018*dt;
+        if(mon){
+          const dx=mx-x, dy=my-y, d=Math.sqrt(dx*dx+dy*dy)||1, nx=dx/d, ny=dy/d;
+          if(act>0.01&&d<R){ const k=1-d/R, pull=Math.sqrt(k)*k*0.012*act*dt; vx+=nx*pull*6.5*G[i]-ny*pull*1.5*SW[i]; vy+=ny*pull*6.5*G[i]+nx*pull*1.5*SW[i]; }
+          if(d<CORE[i]){ const push=(1-d/CORE[i])*0.35*dt; vx-=nx*push; vy-=ny*push; }
         }
-        { const v=Math.hypot(p.vx,p.vy); if(v>2.3){ p.vx*=2.3/v; p.vy*=2.3/v; } }
-        p.x+=p.vx*dt*2.2; p.y+=p.vy*dt*2.2;
-        if(p.x<-6) p.x=W+6; else if(p.x>W+6) p.x=-6; if(p.y<-6) p.y=H+6; else if(p.y>H+6) p.y=-6;
-        const tw=0.75+0.25*Math.sin(t*40+p.ph);
-        const sp2=Math.min(1,Math.hypot(p.vx,p.vy)*0.6);
-        const a=Math.min(1,p.a*tw*(0.8+sp2*0.5));
-        const col=p.tint||[226,236,255];
-        ctx.fillStyle=`rgba(${col[0]|0},${col[1]|0},${col[2]|0},${a.toFixed(3)})`;
-        const r=p.r; ctx.fillRect(p.x-r/2,p.y-r/2,r,r);
+        const v2=vx*vx+vy*vy; if(v2>5.29){ const f=2.3/Math.sqrt(v2); vx*=f; vy*=f; }
+        x+=vx*dt*2.2; y+=vy*dt*2.2;
+        if(x<-2) x+=W+4; else if(x>W+2) x-=W+4; if(y<-2) y+=H+4; else if(y>H+2) y-=H+4;
+        VX[i]=vx; VY[i]=vy; X[i]=x; Y[i]=y;
+        // flakes slowly fade out and reappear somewhere random, so the whole screen stays evenly filled
+        let life=LIFE[i];
+        if(life<0){ life-=0.025*dt; if(life<-1){ respawn(i,false); continue; } } else { if(life<1) life=Math.min(1,life+0.025*dt); if(Math.random()<0.0012*dt) life=-0.0001; }
+        LIFE[i]=life;
+        const lf=life<0?1+life:life; if(lf<=0) continue;
+        const sp=Math.sqrt(vx*vx+vy*vy)*0.6;
+        let a=AL[i]*(0.75+0.25*Math.sin(tw0+ph))*(0.8+(sp>1?1:sp)*0.5)*lf; if(a>1) a=1;
+        const px=(x+0.5)|0, py=(y+0.5)|0; if(px<0||py<0||px>=W||py>=H) continue;
+        const col=((((a*255)|0)<<24)|RGB[i])>>>0;
+        let o=py*W+px; buf[o]=col;
+        if(z>0.8&&px+1<W&&py+1<H){ buf[o+1]=col; buf[o+W]=col; buf[o+W+1]=col; }
       }
+      ctx.putImageData(img,0,0);
       raf=requestAnimationFrame(step);
     };
     const onVis=()=>{ if(document.hidden){ cancelAnimationFrame(raf); raf=0; } else if(!raf){ last=performance.now(); raf=requestAnimationFrame(step); } };
