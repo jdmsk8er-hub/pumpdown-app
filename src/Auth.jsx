@@ -15,9 +15,7 @@ function Shell({ children, wide }) {
       <style>{FONT}</style>
       <DotWave />
       <div style={{ position: "relative", zIndex: 1, maxWidth: wide ? 980 : 440, margin: "0 auto", padding: "clamp(36px,9vh,90px) 18px 40px" }}>
-        <div style={{ textAlign: "center", fontFamily: F, fontWeight: 600, fontSize: 40, letterSpacing: 3, marginBottom: 6 }}>
-          <span style={{ color: P.frost }}>PUMP</span><span style={{ color: P.magenta }}>DOWN</span>
-        </div>
+        <div style={{ textAlign: "center", marginBottom: 10 }}><img src="/lockup.png" alt="Pumpdown" width="300" height="41" style={{ maxWidth: "86%", height: "auto" }} /></div>
         <div style={{ textAlign: "center", color: P.dim, fontFamily: F, letterSpacing: 4, fontSize: 11, marginBottom: 26 }}>REFRIGERATION</div>
         {children}
       </div>

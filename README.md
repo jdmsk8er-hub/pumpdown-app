@@ -88,3 +88,6 @@ Mid-cycle changes: moving to a pricier plan or adding seats charges the differen
 
 ## v20 — prices match Stripe
 Contractor shows $49.99, extra seat $4.99, AI top-up $4.99 (display only; the real prices live in Stripe). No SQL.
+
+## v21 — new logo everywhere
+New pd mark and wordmark: favicon, home-screen icon (apple-touch-icon + manifest), sign-in screen, app header, and the logo banner on invite emails. Files are in `public/` (favicon.svg, favicon-32.png, apple-touch-icon.png, icon-192.png, icon-512.png, lockup.png, email-header.png). The invite email loads `https://app.pumpdownrefrigeration.net/email-header.png`. No SQL.

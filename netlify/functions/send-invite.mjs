@@ -44,12 +44,14 @@ export default async (req) => {
   const who = String(info?.inviter || "Your teammate").slice(0, 60);
   const subject = `${who} invited you to Pumpdown Refrigeration`;
   const text = `${who} invited you to join their team on Pumpdown Refrigeration as a ${role}.\n\nOpen this link to create your account:\n${link}\n\nThe link works once and expires in 7 days. If you weren't expecting this, you can ignore this email.`;
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1a1530">
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1a1530">
+<img src="https://app.pumpdownrefrigeration.net/email-header.png" width="480" alt="Pumpdown Refrigeration" style="display:block;width:100%;max-width:480px;height:auto;border-radius:10px 10px 0 0">
+<div style="padding:24px">
 <h2 style="margin:0 0 12px">You're invited to Pumpdown</h2>
 <p style="font-size:15px;line-height:1.5"><b>${esc(who)}</b> invited you to join their team on Pumpdown Refrigeration as a ${role}.</p>
 <p style="margin:22px 0"><a href="${esc(link)}" style="background:#8B5CF6;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Create your account</a></p>
 <p style="font-size:13px;color:#555;line-height:1.5">Or paste this link into your browser:<br>${esc(link)}</p>
-<p style="font-size:12px;color:#777">The link works once and expires in 7 days. If you weren't expecting this, you can ignore this email.</p></div>`;
+<p style="font-size:12px;color:#777">The link works once and expires in 7 days. If you weren't expecting this, you can ignore this email.</p></div></div>`;
 
   let ok = false;
   try {
