@@ -141,7 +141,7 @@ function DotWave(){
     const reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const dpr=Math.min(2,window.devicePixelRatio||1);
     let W=0,H=0,raf=0,last=performance.now(),t=0,parts=[];
-    const mouse={x:0,y:0,on:false,act:0};
+    const mouse={x:0,y:0,on:false,act:0}; const cen={x:0,y:0};
     const hx=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
     const tints=[hx(P.cyan),hx(P.violet),hx(P.pink)];
     const build=()=>{
@@ -150,7 +150,7 @@ function DotWave(){
       parts=Array.from({length:n},()=>{ const z=0.35+Math.random()*0.65; const tint=Math.random()<0.14?tints[(Math.random()*3)|0]:null;
         return { x:Math.random()*W, y:Math.random()*H, vx:0, vy:0, z, r:0.7+z*1.5, a:0.24+z*0.52, ph:Math.random()*6.28, tint, core:6+Math.random()*80, sw:(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5), g:0.6+Math.random()*0.9 }; });
     };
-    build();
+    build(); cen.x=W/2; cen.y=H/2;
     const onResize=()=>build(); window.addEventListener("resize",onResize);
     const move=e=>{ if(mouse.on){ mouse.act=Math.min(1,mouse.act+Math.hypot(e.clientX-mouse.x,e.clientY-mouse.y)/220); } else mouse.act=Math.max(mouse.act,0.25); mouse.x=e.clientX; mouse.y=e.clientY; mouse.on=true; };
     const leave=()=>{ mouse.on=false; };
@@ -160,24 +160,23 @@ function DotWave(){
     const step=(now)=>{
       const dt=Math.min(2.2,(now-last)/16.667); last=now; t+=0.0045*dt;
       mouse.act*=Math.exp(-dt/45); if(!mouse.on) mouse.act*=Math.exp(-dt/20);
+      { const tx2=mouse.on?mouse.x:W/2, ty2=mouse.on?mouse.y:H/2, ease=Math.min(1,(mouse.on?0.03:0.012)*dt); cen.x+=(tx2-cen.x)*ease; cen.y+=(ty2-cen.y)*ease; }
       ctx.clearRect(0,0,W,H);
       for(let i=0;i<parts.length;i++){
         const p=parts[i];
-        // slow wind plus a gentle spin around the whole screen
-        const fx=(Math.sin(p.y*0.0042+t*5.0+p.ph*0.15)+Math.sin((p.x+p.y)*0.0021-t*3.1)*0.8)*0.6;
-        const fy=(Math.cos(p.x*0.0036-t*4.2)*0.7+Math.sin(p.y*0.0027+t*2.3)*0.5)*0.6;
-        const rx=p.x-W/2, ry=p.y-H/2, rr=Math.hypot(rx,ry)||1;
-        const tx=-ry/rr*0.35, ty=rx/rr*0.35;
+        // slow wind, plus a steady slow orbit around the pointer (or the screen center when there's no pointer)
+        // that covers the whole screen, so the snow keeps circling the cursor even when it sits still
+        const fx=(Math.sin(p.y*0.0042+t*5.0+p.ph*0.15)+Math.sin((p.x+p.y)*0.0021-t*3.1)*0.8)*0.35;
+        const fy=(Math.cos(p.x*0.0036-t*4.2)*0.7+Math.sin(p.y*0.0027+t*2.3)*0.5)*0.35;
+        const rx=p.x-cen.x, ry=p.y-cen.y, rr=Math.hypot(rx,ry)||1, ramp=Math.min(1,rr/220), inw=0.10*Math.min(1,rr/300);
+        const tx=-ry/rr*0.45*ramp-rx/rr*inw, ty=rx/rr*0.45*ramp-ry/rr*inw;
         p.vx+=((fx+tx)*p.z-p.vx)*0.018*dt; p.vy+=((fy+ty)*p.z-p.vy)*0.018*dt;
-        // the pointer only stirs things while it is moving; when it sits still the pull fades and the snow drifts away again
-        if(mouse.act>0.01){
-          const dx=mouse.x-p.x, dy=mouse.y-p.y; const d=Math.hypot(dx,dy)||1;
-          if(d<R){
-            const k=(1-d/R); const pull=Math.sqrt(k)*k*0.012*mouse.act*dt; const nx=dx/d, ny=dy/d;
-            p.vx+=nx*pull*6.5*p.g; p.vy+=ny*pull*6.5*p.g;
-            p.vx+=-ny*pull*1.5*p.sw; p.vy+=nx*pull*1.5*p.sw;
-            if(d<p.core){ const push=(1-d/p.core)*0.55*dt; p.vx-=nx*push; p.vy-=ny*push; }
-          }
+        if(mouse.on){
+          const dx=mouse.x-p.x, dy=mouse.y-p.y; const d=Math.hypot(dx,dy)||1; const nx=dx/d, ny=dy/d;
+          // quick chase while the pointer is moving
+          if(mouse.act>0.01 && d<R){ const k=(1-d/R); const pull=Math.sqrt(k)*k*0.012*mouse.act*dt; p.vx+=nx*pull*6.5*p.g; p.vy+=ny*pull*6.5*p.g; p.vx+=-ny*pull*1.5*p.sw; p.vy+=nx*pull*1.5*p.sw; }
+          // soft core so nothing piles into one dot
+          if(d<p.core){ const push=(1-d/p.core)*0.35*dt; p.vx-=nx*push; p.vy-=ny*push; }
         }
         { const v=Math.hypot(p.vx,p.vy); if(v>2.3){ p.vx*=2.3/v; p.vy*=2.3/v; } }
         p.x+=p.vx*dt*2.2; p.y+=p.vy*dt*2.2;
