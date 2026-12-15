@@ -85,3 +85,6 @@ Plan switches and extra-seat changes now update the database right when Stripe c
 
 ## v19 — upgrades are charged right away
 Mid-cycle changes: moving to a pricier plan or adding seats charges the difference immediately (and is refused if the card fails). Moving down or removing seats puts a credit on the next invoice. During a free trial nothing is charged for a change. No SQL needed.
+
+## v20 — prices match Stripe
+Contractor shows $49.99, extra seat $4.99, AI top-up $4.99 (display only; the real prices live in Stripe). No SQL.
