@@ -7,6 +7,16 @@ export const PLAN_KEYS = { technician: "technician_monthly", supervisor: "superv
 export const SEAT_KEY = "extra_tech_monthly";
 export const TOPUP_KEY = "ai_topup_5";
 export const TOPUP_MICRO = Number(process.env.AI_TOPUP_MICRO) || 3000000;   // $5 buys $3.00 of AI (about 135 answers)
+export const PLAN_RANK = { technician: 1, supervisor: 2, contractor: 3 };
+// How Stripe should bill a change made in the middle of a billing period:
+//   in a free trial: nothing now (the new price just starts when the trial ends)
+//   going up (pricier plan, more seats): charge the difference right now, and refuse the change if the card fails
+//   going down: the unused part comes off the next invoice
+export function midCycleBilling(status, increase) {
+  if (status === "trialing") return { proration_behavior: "none" };
+  if (increase) return { proration_behavior: "always_invoice", payment_behavior: "error_if_incomplete" };
+  return { proration_behavior: "create_prorations" };
+}
 const PLAN_BY_KEY = Object.fromEntries(Object.entries(PLAN_KEYS).map(([p, k]) => [k, p]));
 export const LIVE = ["active", "trialing", "past_due"];
 

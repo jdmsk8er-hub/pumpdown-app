@@ -82,3 +82,6 @@ The dot-wave background is now a drifting blizzard that slowly spins around the 
 
 ## v18 — faster billing changes
 Plan switches and extra-seat changes now update the database right when Stripe confirms them (the webhook still arrives afterwards as a backup), so the screen updates in a second or two. Coming back with the browser's back arrow from Stripe now reloads the page fresh. No SQL needed.
+
+## v19 — upgrades are charged right away
+Mid-cycle changes: moving to a pricier plan or adding seats charges the difference immediately (and is refused if the card fails). Moving down or removing seats puts a credit on the next invoice. During a free trial nothing is charged for a change. No SQL needed.

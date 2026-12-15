@@ -9,7 +9,7 @@
 // only land in the database through the signed Stripe webhook (stripe-webhook.mjs).
 import { stripeCall } from "./_lib/stripe.mjs";
 import { userFromToken, svcRpc, anonRpc, APP_URL } from "./_lib/supa.mjs";
-import { PLAN_KEYS, SEAT_KEY, TOPUP_KEY, LIVE, priceFor, processCancelQueue, applyNow } from "./_lib/billing.mjs";
+import { PLAN_KEYS, SEAT_KEY, TOPUP_KEY, LIVE, priceFor, processCancelQueue, applyNow, PLAN_RANK, midCycleBilling } from "./_lib/billing.mjs";
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const fail = (status, error, reason) => json({ error, reason }, status);
@@ -113,7 +113,7 @@ export default async (req) => {
       if (!base) return fail(409, "Couldn't find your current plan on the subscription. Contact support.", "no_base_item");
       const updated = await stripeCall("POST", `/subscriptions/${encodeURIComponent(ctx.subscription)}`, {
         items: [{ id: base.id, price: await priceFor(PLAN_KEYS[plan]) }],
-        proration_behavior: "create_prorations",
+        ...midCycleBilling(ctx.status, (PLAN_RANK[plan] || 0) > (PLAN_RANK[ctx.plan] || 0)),
       }, { idem: `plan-${ctx.subscription}-${plan}-${Math.floor(Date.now() / 60000)}` });
       await applyNow(updated, user.id);
       return json({ ok: true });
@@ -135,7 +135,7 @@ export default async (req) => {
       if (seat && qty === 0) item = { id: seat.id, deleted: true };
       else if (seat) item = { id: seat.id, quantity: qty };
       else item = { price: await priceFor(SEAT_KEY), quantity: qty };
-      const updated = await stripeCall("POST", `/subscriptions/${encodeURIComponent(ctx.subscription)}`, { items: [item], proration_behavior: "create_prorations" },
+      const updated = await stripeCall("POST", `/subscriptions/${encodeURIComponent(ctx.subscription)}`, { items: [item], ...midCycleBilling(ctx.status, qty > cur) },
         { idem: `seats-${ctx.subscription}-${qty}-${Math.floor(Date.now() / 60000)}` });
       await applyNow(updated, user.id);
       return json({ ok: true });
@@ -144,6 +144,7 @@ export default async (req) => {
     return fail(400, "Unknown action.", "bad_action");
   } catch (e) {
     console.error("billing failed:", action, e.message, e.body ? JSON.stringify(e.body).slice(0, 300) : "");
+    if (e.status === 402 || e.body?.error?.type === "card_error") return fail(402, "Your card was declined, so nothing was changed. Update your card in Manage billing and try again.", "card_declined");
     if (e.code === "no_price") return fail(503, "Payments aren't fully set up yet (missing price). Contact support.", "no_price");
     return fail(502, "Billing hit a problem. Try again in a moment.", "billing_error");
   }
