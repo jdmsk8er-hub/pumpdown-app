@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam } from "./db.js";
-import { PLANS, planById, PLAN_COLORS, ROLE_LABEL } from "./plans.js";
+import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
+import { PLANS, planById, PLAN_COLORS, ROLE_LABEL, SEAT_PRICE, TOPUP_PRICE, TOPUP_ANSWERS } from "./plans.js";
 import { CONTACT_EMAIL } from "./legal.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
@@ -120,7 +120,7 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
 
 const limitMessage=(reason,st)=>{
   const d=st?.resets_at?new Date(st.resets_at).toLocaleDateString([], { month:"short", day:"numeric", timeZone:"UTC" }):"next month";
-  if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance.`;
+  if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance. The account owner can add more AI from the menu → Change package.`;
   if(reason==="day_limit") return "That's the daily limit for one person. It keeps the monthly allowance from running out in a day. Try again tomorrow.";
   if(reason==="rate") return "Easy there. Give it a minute and try again.";
   return "The AI assistant needs an active package. Check your package from the menu.";
@@ -204,6 +204,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
   const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
   const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState(""); const [joinReqs,setJoinReqs]=useState([]); const [joinMsg,setJoinMsg]=useState(""); const [joinBusy,setJoinBusy]=useState(""); const [removeAsk,setRemoveAsk]=useState(false); const [promoCode,setPromoCode]=useState(""); const [promoBusy,setPromoBusy]=useState(false); const [leaveBusy,setLeaveBusy]=useState(false); const [leaveMsg,setLeaveMsg]=useState("");
+  const [invUnder,setInvUnder]=useState(""); const [moveTo,setMoveTo]=useState(""); const [moveBusy,setMoveBusy]=useState(false); const [moveMsg,setMoveMsg]=useState("");
+  const [bMode,setBMode]=useState(null); const [bBusy,setBBusy]=useState("");
+  useEffect(()=>{ if(node.screen==="plan") billingMode().then(setBMode); },[node.screen]);
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
@@ -582,7 +585,16 @@ export default function App({ profile, onSignOut, refreshProfile }){
   );
 
   const PlanScreen = () => {
-    const cur=profile?.plan;
+    const cur=profile?.plan; const comped=!!profile?.comped; const st=profile?.subscription_status;
+    const stripeOn=bMode==="stripe";
+    const hasSub=!!profile?.stripe_subscription_id && ["active","trialing","past_due"].includes(st);
+    const live=stripeOn||hasSub;
+    const fmt=d=>d?new Date(d).toLocaleDateString(undefined,{ month:"short", day:"numeric", year:"numeric" }):"";
+    const credit=Number(profile?.ai_credit_micro)||0;
+    const seats=Number(profile?.stripe_seats)||0;
+    const waitProfile=async(cond)=>{ for(let i=0;i<10;i++){ const p=await refreshProfile?.(); if(p&&cond(p)) return true; await new Promise(r=>setTimeout(r,2000)); } return false; };
+    const run=async(key,fn,keepBusy)=>{ setPlanMsg(""); setBBusy(key); try{ await fn(); }catch(e){ setPlanMsg(e.message||"Something went wrong."); keepBusy=false; } if(!keepBusy) setBBusy(""); };
+    const toStripe=(key,action,extra)=>run(key,async()=>{ const r=await billingCall(action,extra); window.location.href=r.url; },true);
     const pick=async(p)=>{
       if(p.limit!=null && stores.length>p.limit){ setPlanMsg(`You have ${stores.length} locations and ${p.name} allows ${p.limit}. Remove some first.`); return; }
       setPlanMsg(""); setPlanBusy(p.id);
@@ -590,29 +602,58 @@ export default function App({ profile, onSignOut, refreshProfile }){
       if(error){ setPlanMsg(error.message); setPlanBusy(""); return; }
       await refreshProfile?.(); await reload(); setPlanBusy(""); back();
     };
+    const switchPlan=(p)=>{
+      if(p.limit!=null && stores.length>p.limit){ setPlanMsg(`You have ${stores.length} locations and ${p.name} allows ${p.limit}. Remove some first.`); return; }
+      run("plan:"+p.id,async()=>{ await billingCall("change_plan",{ plan:p.id }); const ok=await waitProfile(x=>x.plan===p.id); await reload(); setPlanMsg(ok?`Switched to ${p.name}. The price difference is prorated on your next invoice.`:"Your change was sent. It can take a minute to show up here."); });
+    };
+    const setSeats=(n)=>run("seats",async()=>{ await billingCall("seats",{ qty:n }); const ok=await waitProfile(x=>(Number(x.stripe_seats)||0)===n); await reload(); setPlanMsg(ok?"":"Your change was sent. It can take a minute to show up here."); });
+    const statusLine=st==="trialing"?`Free trial${profile.trial_ends_at?` · ends ${fmt(profile.trial_ends_at)}`:""}`:st==="active"?`Active${profile.period_end?` · ${profile.cancel_at_end?"ends":"renews"} ${fmt(profile.period_end)}`:""}`:st==="past_due"?"Payment failed. Update your card.":st==="canceled"?"Canceled":"No subscription yet";
     return (
       <Wrap>
         <Crumb path={["Package"]} onBack={back}/>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Your package</div>
-        {profile?.comped
+        {comped
           ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${P.green}`, fontSize:13, color:P.txt }}><b style={{ color:P.green }}>FREE ACCESS</b> · You have the {planById(cur)?.name||"current"} package at no charge. To change it, email {CONTACT_EMAIL}.</div>
-          : <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>}
+          : live
+            ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${st==="past_due"||st==="canceled"?P.crit:P.cyan}`, display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
+                <div style={{ flex:1, minWidth:180 }}><div style={{ fontFamily:F, fontSize:11, letterSpacing:1, color:P.pewter }}>STATUS</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{statusLine}</div></div>
+                {profile?.stripe_customer_id && <button disabled={!!bBusy} onClick={()=>toStripe("portal","portal")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="portal"?"Opening…":"Manage billing"}</button>}
+              </div>
+            : <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>}
         <div style={{ display:"grid", gap:12 }}>
-          {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur; return (
+          {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur && (comped||hasSub||!live); return (
             <div key={p.id} style={{ ...card, padding:16, borderLeft:`4px solid ${col}`, borderColor:on?col:undefined }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost }}>{p.name}</span><span style={{ fontFamily:FM, color:col }}>${p.price}/mo</span></div>
               <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.seats} · AI assistant included</div>
-              {on ? <span style={badge(col)}>CURRENT PLAN</span> : profile?.comped ? null : <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>}
+              {on ? <span style={badge(col)}>CURRENT PLAN</span> : comped ? null
+                : !live ? <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>
+                : hasSub ? <button disabled={!!bBusy||st==="past_due"} onClick={()=>switchPlan(p)} style={{ ...primary, opacity:(bBusy||st==="past_due")?.6:1 }}>{bBusy==="plan:"+p.id?"Switching…":`Switch to ${p.name}`}</button>
+                : <button disabled={!!bBusy} onClick={()=>toStripe("co:"+p.id,"checkout",{ plan:p.id })} style={{ ...primary, opacity:bBusy?.6:1 }}>{bBusy==="co:"+p.id?"Opening checkout…":profile?.trial_used?`Subscribe to ${p.name}`:"Start 7-day free trial"}</button>}
             </div>); })}
         </div>
-        {!profile?.comped && <div style={{ ...card, padding:14, marginTop:14 }}>
+        {hasSub && !comped && ["supervisor","contractor"].includes(cur) && <div style={{ ...card, padding:15, marginTop:14 }}>
+          <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>Extra technician seats</div>
+          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${SEAT_PRICE}/month each, added to your plan and prorated. You're paying for {seats} extra.</div>
+          <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+            <button disabled={!!bBusy||seats<=0||st==="past_due"} onClick={()=>setSeats(seats-1)} style={{ ...ghost, padding:"6px 14px", opacity:(bBusy||seats<=0)?.5:1 }}>−</button>
+            <span style={{ fontFamily:FM, fontSize:18, color:P.frost, minWidth:28, textAlign:"center" }}>{bBusy==="seats"?"…":seats}</span>
+            <button disabled={!!bBusy||seats>=25||st==="past_due"} onClick={()=>setSeats(seats+1)} style={{ ...ghost, padding:"6px 14px", opacity:bBusy?.5:1 }}>+</button>
+          </div>
+        </div>}
+        {live && !!cur && ["active","trialing"].includes(st) && !profile?.parent_id && <div style={{ ...card, padding:15, marginTop:14 }}>
+          <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>More AI</div>
+          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${TOPUP_PRICE} one time adds about {TOPUP_ANSWERS} more answers for your whole team. It's used after your monthly allowance runs out and it doesn't reset.{credit>0?` Left now: about ${Math.round(credit/22000)} answers.`:""}</div>
+          <button disabled={!!bBusy} onClick={()=>toStripe("topup","topup")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="topup"?"Opening checkout…":`Add AI · $${TOPUP_PRICE}`}</button>
+        </div>}
+        {!comped && <div style={{ ...card, padding:14, marginTop:14 }}>
           <label style={lbl}>Have a promo code?</label>
           <div style={{ display:"flex", gap:8 }}>
             <input style={inp} value={promoCode} onChange={e=>setPromoCode(e.target.value)} placeholder="PD-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off"/>
             <button disabled={promoBusy||promoCode.trim().length<4} onClick={async()=>{ setPromoBusy(true); setPlanMsg(""); const { error }=await supabase.rpc("redeem_code",{ p_code:promoCode }); if(error){ setPlanMsg(error.message); setPromoBusy(false); return; } setPromoCode(""); await refreshProfile?.(); await reload(); setPromoBusy(false); back(); }} style={{ ...primary, whiteSpace:"nowrap", opacity:(promoBusy||promoCode.trim().length<4)?.5:1 }}>{promoBusy?"Checking…":"Apply"}</button>
           </div>
         </div>}
-        {planMsg && <div style={{ color:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
+        {live && <div style={{ fontSize:11.5, color:P.pewter, marginTop:12 }}>Payments are handled by Stripe. We never see your card number. Cancel anytime from Manage billing. <a href="/terms.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Terms</a></div>}
+        {planMsg && <div style={{ color:/^(Switched|Your change)/.test(planMsg)?P.cyan:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
       </Wrap>
     );
   };
@@ -624,14 +665,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const link=c=>`${window.location.origin}/?invite=${c}`;
     const make=async(role)=>{
       setInvMsg(""); setInvBusy(role); setCopied(false);
-      try{ const code=await createInvite(role,invLabel); setFreshInvite({ code, role }); setInvEmail(""); setInvPhone(""); setInvSendMsg(""); setInvLabel(""); setInvites(await loadInvites()); }
+      try{ const code=await createInvite(role,invLabel,role==="technician"&&invUnder?invUnder:null); setFreshInvite({ code, role }); setInvEmail(""); setInvPhone(""); setInvSendMsg(""); setInvLabel(""); setInvites(await loadInvites()); }
       catch(e){ setInvMsg(e.message||"Couldn't create the invite."); }
       setInvBusy("");
     };
     const byId=Object.fromEntries(team.map(m=>[m.id,m]));
     const pend=invites.filter(i=>!i.used&&!i.expired);
     const childrenOf=id=>team.filter(m=>m.parent_id===id);
-    const pendingOf=id=>pend.filter(i=>(i.inviterId||me.id)===id);
+    const pendingOf=id=>pend.filter(i=>{ const inv=i.inviterId||me.id; const u=i.underId&&byId[i.underId]&&byId[i.underId].parent_id===inv?i.underId:inv; return u===id; });
     const roots=team.filter(m=>!m.parent_id||!byId[m.parent_id]);
     const chip=(txt,col)=><span style={{ fontSize:10, fontFamily:F, letterSpacing:.8, color:col, border:`1px solid ${col}66`, background:col+"14", borderRadius:RB, padding:"1px 8px" }}>{txt}</span>;
     const bubble=m=>{ const n=countStores(m.id); const col=PLAN_COLORS[m.role]||P.cyan; return (
@@ -689,6 +730,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ ...card, padding:15, marginBottom:14 }}>
           <label style={lbl}>Who is this for? (optional)</label>
           <input style={inp} value={invLabel} onChange={e=>setInvLabel(e.target.value)} placeholder="e.g. Johnny Appleseed"/>
+          {me?.role==="contractor" && team.some(x=>x.relation==="below"&&x.role==="supervisor") && <div style={{ marginTop:12 }}>
+            <label style={lbl}>A technician reports to</label>
+            <select style={{ ...inp, appearance:"auto" }} value={invUnder} onChange={e=>setInvUnder(e.target.value)}><option value="" style={OPT}>Me</option>{team.filter(x=>x.relation==="below"&&x.role==="supervisor").map(x=><option key={x.id} value={x.id} style={OPT}>{x.username}</option>)}</select>
+          </div>}
           <div style={{ display:"flex", gap:9, marginTop:12, flexWrap:"wrap" }}>
             {canTech && <button disabled={!!invBusy} onClick={()=>make("technician")} style={{ ...primary, opacity:invBusy?.6:1 }}>{invBusy==="technician"?"Creating…":"+ Invite technician"}</button>}
             {canSup && <button disabled={!!invBusy} onClick={()=>make("supervisor")} style={{ ...ghost, opacity:invBusy?.6:1 }}>{invBusy==="supervisor"?"Creating…":"+ Invite supervisor"}</button>}
@@ -740,11 +785,23 @@ export default function App({ profile, onSignOut, refreshProfile }){
         </div>
         {kids.length>0 && <><div style={head}>REPORTS TO {m.username.toUpperCase()}</div>
           {kids.map(k=><div key={k.id} onClick={()=>go({screen:"member",memberId:k.id})} className="glow" style={{ ...card, padding:"11px 13px", marginBottom:8, cursor:"pointer", display:"flex", justifyContent:"space-between" }}><span style={{ color:P.frost }}>{k.username} <span style={{ color:P.dim, fontSize:12 }}>· {ROLE_LABEL[k.role]}</span></span><span style={{ color:P.dim }}>›</span></div>)}</>}
+        {profile?.role==="contractor" && m.relation==="below" && m.role==="technician" && (()=>{
+          const opts=[{ id:profile.id, name:"Me" }, ...team.filter(x=>x.relation==="below"&&x.role==="supervisor").map(x=>({ id:x.id, name:x.username }))].filter(o=>o.id!==m.parent_id);
+          if(!opts.length) return null;
+          const pick=moveTo&&opts.some(o=>o.id===moveTo)?moveTo:opts[0].id;
+          return <div style={{ ...card, padding:14, marginBottom:14 }}>
+            <label style={lbl}>Reports to {team.find(x=>x.id===m.parent_id)?.id===profile.id?"you":(team.find(x=>x.id===m.parent_id)?.username||"")}. Move under</label>
+            <div style={{ display:"flex", gap:8 }}>
+              <select style={{ ...inp, appearance:"auto" }} value={pick} onChange={e=>setMoveTo(e.target.value)}>{opts.map(o=><option key={o.id} value={o.id} style={OPT}>{o.name}</option>)}</select>
+              <button disabled={moveBusy} onClick={async()=>{ setMoveBusy(true); setMoveMsg(""); try{ await moveMember(m.id,pick); await reload(); setMoveMsg("Moved."); }catch(e){ setMoveMsg(e.message||"Couldn't move them."); } setMoveBusy(false); }} style={{ ...primary, whiteSpace:"nowrap", opacity:moveBusy?.6:1 }}>{moveBusy?"Moving…":"Move"}</button>
+            </div>
+            {moveMsg && <div style={{ fontSize:13, color:moveMsg==="Moved."?P.cyan:P.crit, marginTop:8 }}>{moveMsg}</div>}
+          </div>; })()}
         {m.relation==="below" && m.id!==profile?.id && <div style={{ marginBottom:14 }}>
           {!removeAsk ? <button onClick={()=>{ setRemoveAsk(true); setLeaveMsg(""); }} style={{ background:"none", border:"none", color:P.dim, fontSize:12.5, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Remove from team</button> :
           <div style={{ ...card, padding:14, borderLeft:`4px solid ${P.crit}` }}>
             <div style={{ fontFamily:F, fontWeight:600, color:P.frost, marginBottom:6 }}>Remove {m.username}?</div>
-            <div style={{ fontSize:12.5, color:P.dim, marginBottom:12 }}>They go back to their own account and pick a package again. Anyone who reports to them goes with them. Choose what happens to their locations:</div>
+            <div style={{ fontSize:12.5, color:P.dim, marginBottom:12 }}>They go back to their own account and pick a package again.{m.role==="supervisor"?" Their technicians stay on your team and now report to you.":""} Choose what happens to their locations:</div>
             <div style={{ display:"grid", gap:8 }}>
               <button disabled={leaveBusy} onClick={async()=>{ setLeaveBusy(true); setLeaveMsg(""); try{ await removeMember(m.id,true); await reload(); setRemoveAsk(false); back(); }catch(e){ setLeaveMsg(e.message||"Couldn't remove them."); } setLeaveBusy(false); }} style={ghost}>Remove, and keep their locations here</button>
               <button disabled={leaveBusy} onClick={async()=>{ setLeaveBusy(true); setLeaveMsg(""); try{ await removeMember(m.id,false); await reload(); setRemoveAsk(false); back(); }catch(e){ setLeaveMsg(e.message||"Couldn't remove them."); } setLeaveBusy(false); }} style={ghost}>Remove, and they take their locations</button>

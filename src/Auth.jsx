@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "./supabase.js";
 import { P, F, FB, card, inp, lbl, primary, DotWave } from "./App.jsx";
 import { PLANS } from "./plans.js";
 import { TERMS_VERSION } from "./legal.js";
+import { billingMode, billingCall } from "./db.js";
 
 const TINTS = { technician: P.cyan, supervisor: P.violet, contractor: P.magenta };
 
@@ -141,8 +142,18 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
     setPromoBusy(false);
   };
 
+  // 'beta' = no card needed; 'stripe' = card up front, free for 7 days, then billed
+  const [mode, setMode] = useState(null);
+  useEffect(() => { billingMode().then(setMode); }, []);
+  const stripeOn = mode === "stripe";
+
   const choose = async (id) => {
     setErr(""); setBusy(id);
+    if (stripeOn) {
+      try { const r = await billingCall("checkout", { plan: id }); window.location.href = r.url; }   // leaves the page; busy stays on
+      catch (e) { setErr(e.message); setBusy(""); }
+      return;
+    }
     const { error } = await supabase.rpc("start_beta_trial", { chosen: id });
     if (error) { setErr(error.message); setBusy(""); return; }
     await onChosen();
@@ -153,7 +164,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
     <Shell wide>
       <div style={{ textAlign: "center", marginBottom: 22 }}>
         <div style={{ fontFamily: F, fontWeight: 600, fontSize: 22, color: P.frost }}>Pick your package{username ? `, ${username}` : ""}</div>
-        <div style={{ color: P.dim, fontSize: 14, marginTop: 6 }}>Every package starts with a 7-day free trial. Billed monthly after that.</div>
+        <div style={{ color: P.dim, fontSize: 14, marginTop: 6 }}>{stripeOn ? "Every package starts with a 7-day free trial. A card is required, you won't be charged until the trial ends, and you can cancel anytime." : "Every package starts with a 7-day free trial. Billed monthly after that."}</div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))", gap: 14 }}>
@@ -171,8 +182,8 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
               <div>✓ CSV imports from controllers</div>
               <div>✓ 7-day free trial</div>
             </div>
-            <button onClick={() => choose(p.id)} disabled={!!busy} style={{ ...primary, marginTop: "auto", padding: "12px 16px", fontSize: 14, opacity: busy && busy !== p.id ? 0.5 : 1 }}>
-              {busy === p.id ? "Starting…" : "Start free trial"}
+            <button onClick={() => choose(p.id)} disabled={!!busy || mode === null} style={{ ...primary, marginTop: "auto", padding: "12px 16px", fontSize: 14, opacity: (busy && busy !== p.id) || mode === null ? 0.5 : 1 }}>
+              {busy === p.id ? (stripeOn ? "Opening checkout…" : "Starting…") : stripeOn ? "Start 7-day free trial" : "Start free trial"}
             </button>
           </div>
         ); })}
@@ -187,7 +198,7 @@ export function PackagePicker({ username, onChosen, onSignOut }) {
       </div>
       {err && <div style={{ color: P.crit, fontSize: 13, textAlign: "center", marginTop: 14 }}>{err}</div>}
       <div style={{ textAlign: "center", color: P.pewter, fontSize: 12, marginTop: 18 }}>
-        Beta: no card is needed during testing. Payments turn on before launch.
+        {stripeOn ? "Payments are handled securely by Stripe. We never see or store your card number." : "Beta: no card is needed during testing. Payments turn on before launch."}
       </div>
       <div style={{ textAlign: "center", color: P.pewter, fontSize: 12, marginTop: 10 }}><a href="/terms.html" target="_blank" rel="noopener" style={{ color: P.dim }}>Terms</a> · <a href="/privacy.html" target="_blank" rel="noopener" style={{ color: P.dim }}>Privacy</a></div>
       <div style={{ textAlign: "center", marginTop: 10 }}>

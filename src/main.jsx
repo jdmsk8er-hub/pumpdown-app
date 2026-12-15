@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import App, { P, F } from "./App.jsx";
 import { AuthScreen, PackagePicker } from "./Auth.jsx";
 import { supabase } from "./supabase.js";
-import { myJoinRequest } from "./db.js";
+import { myJoinRequest, billingCall } from "./db.js";
 import { JoinConsent, JoinWaiting } from "./JoinTeam.jsx";
 import { TermsGate } from "./TermsGate.jsx";
 import { TERMS_VERSION } from "./legal.js";
@@ -25,6 +25,17 @@ function TrialBar({ profile }) {
 }
 
 
+function BillingBar({ profile }) {
+  const st = profile.subscription_status;
+  const end = profile.period_end ? new Date(profile.period_end).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+  const note = (txt, bg, col) => <div style={{ background: bg, color: col, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>{txt}</div>;
+  if (profile.parent_id || profile.comped) return null;
+  if (st === "past_due") return note("Your last payment didn't go through. Open the menu → Change package → Manage billing to update your card.", "#3A1020", P.crit);
+  if (st === "canceled" && profile.stripe_subscription_id) return note("Your subscription has ended. Open the menu → Change package to subscribe again.", "#3A1020", P.crit);
+  if (profile.cancel_at_end && end && (st === "active" || st === "trialing")) return note(`Your subscription is set to end on ${end}.`, "#2A2210", P.amber);
+  return null;
+}
+
 function Root() {
   const [session, setSession] = useState(undefined); // undefined = still checking
   const [profile, setProfile] = useState(null);
@@ -39,10 +50,11 @@ function Root() {
   const loadProfile = useCallback(async (uid) => {
     for (let i = 0; i < 3; i++) {
       const { data } = await supabase.from("profiles").select("*").eq("id", uid).maybeSingle();
-      if (data) { setProfile(data); setProfileLoaded(true); return; }
+      if (data) { setProfile(data); setProfileLoaded(true); return data; }
       await new Promise((r) => setTimeout(r, 600));
     }
     setProfile(null); setProfileLoaded(true);
+    return null;
   }, []);
 
   const uid = session?.user?.id;
@@ -64,6 +76,41 @@ function Root() {
     } catch (e) {}
     return 0;
   });
+  // coming back from Stripe Checkout (?billing=success|topup|cancel)
+  const [ret] = useState(() => {
+    try {
+      const u = new URL(window.location.href); const b = u.searchParams.get("billing");
+      if (b) { u.searchParams.delete("billing"); window.history.replaceState({}, "", u.pathname + (u.search || "") + u.hash); }
+      return ["success", "topup", "cancel"].includes(b) ? b : "";
+    } catch (e) { return ""; }
+  });
+  const [payWait, setPayWait] = useState(ret === "success" ? "waiting" : "");   // waiting | slow | ""
+  const [notice, setNotice] = useState(ret === "cancel" ? "Checkout canceled. You weren't charged." : ret === "topup" ? "Payment received. Your AI top-up shows up in a few seconds." : "");
+  useEffect(() => {
+    if (!uid || !profileLoaded) return;
+    if (ret === "topup") { let n = 0; const t = setInterval(() => { loadProfile(uid); if (++n >= 5) clearInterval(t); }, 3000); return () => clearInterval(t); }
+  }, [uid, profileLoaded]);
+  useEffect(() => {
+    if (payWait !== "waiting" || !uid || !profileLoaded) return;
+    let n = 0, stop = false;
+    const tick = async () => {
+      const p = await loadProfile(uid);
+      if (stop) return;
+      if (p && p.plan && ["trialing", "active"].includes(p.subscription_status)) { setPayWait(""); setNotice("You're all set. Welcome to Pumpdown."); return; }
+      if (++n >= 15) { setPayWait("slow"); return; }
+      setTimeout(tick, 2000);
+    };
+    tick();
+    return () => { stop = true; };
+  }, [payWait === "waiting", uid, profileLoaded]);
+
+  // someone who joined a team: make sure their own paid subscription is cancelled (the server also sweeps hourly)
+  const [swept, setSwept] = useState(false);
+  useEffect(() => {
+    if (swept || !profile?.parent_id || !profile?.stripe_subscription_id) return;
+    setSwept(true); billingCall("process_queue").catch(() => {});
+  }, [profile?.parent_id, profile?.stripe_subscription_id]);
+
   const [consentDone, setConsentDone] = useState(false);
   const [waitReq, setWaitReq] = useState(null);
   const loadWait = useCallback(() => { myJoinRequest().then(setWaitReq).catch(() => setWaitReq(null)); }, []);
@@ -124,18 +171,31 @@ function Root() {
       </div>
     );
   }
+  if (payWait === "waiting") return <Loading text="FINISHING YOUR SUBSCRIPTION…" />;
+  if (payWait === "slow") {
+    return (
+      <div style={{ minHeight: "100vh", background: P.bg0, color: P.txt, display: "flex", flexDirection: "column", gap: 12, alignItems: "center", justifyContent: "center", fontFamily: F, padding: 20, textAlign: "center" }}>
+        <div>Your payment went through, but it's taking longer than usual to show up.</div>
+        <div style={{ color: P.dim, fontSize: 13 }}>Give it a minute, then try again. If it still doesn't show, email support and we'll sort it out. You won't be charged twice.</div>
+        <button onClick={() => { setPayWait("waiting"); }} style={{ padding: "10px 16px" }}>Check again</button>
+        <button onClick={() => { setPayWait(""); }} style={{ padding: "10px 16px" }}>Continue</button>
+      </div>
+    );
+  }
   if (needsTerms) return signedUpWithTerms && !termsFailed ? <Loading /> : <TermsGate onAccepted={() => loadProfile(uid)} onSignOut={signOut} />;
   if (canJoin || joining) return <Loading text="JOINING YOUR TEAM…" />;
   if (needsConsent) {
     return <JoinConsent code={inviteCode} onDone={(joined) => { if (joined) { window.location.reload(); return; } setConsentDone(true); loadWait(); loadProfile(uid); }} />;
   }
   if (!profile.parent_id && (!profile.plan || profile.subscription_status === "incomplete")) {
-    return <PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} />;
+    return <>{notice && <div onClick={() => setNotice("")} style={{ background: "#1B1238", color: P.cyan, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px", cursor: "pointer" }}>{notice}</div>}<PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} /></>;
   }
   return (
     <>
       {inviteMsg && <div style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}
       {waitReq && <JoinWaiting req={waitReq} onChanged={loadWait} />}
+      {notice && <div onClick={() => setNotice("")} style={{ background: "#102A22", color: P.green, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px", cursor: "pointer" }}>{notice} <span style={{ color: P.dim }}>(tap to dismiss)</span></div>}
+      <BillingBar profile={profile} />
       <TrialBar profile={profile} />
       <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />
     </>

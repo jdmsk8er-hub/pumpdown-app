@@ -48,3 +48,28 @@ Run `pumpdown-migration-v10.sql` first (safe to repeat), then upload this folder
   See who used what: `select * from public.promo_redemptions;`
 - **Terms and Privacy** are static pages in `public/terms.html` and `public/privacy.html` (served at /terms.html and /privacy.html). The effective date and contact email are in `src/legal.js` and at the top of each page. New sign-ups tick a box; existing users see a one-time "I agree" screen. Bump `TERMS_VERSION` in `src/legal.js` to make everyone re-accept after a real change.
 - The contact email in the legal pages is support@pumpdownrefrigeration.net. Make sure that address actually receives mail before launch.
+
+## v11 — Stripe billing, technicians under a supervisor
+
+**Order:** (1) run `pumpdown-migration-v11.sql` in the Supabase SQL Editor (safe to run twice), (2) upload the zip contents to GitHub, (3) Netlify builds.
+
+**Netlify environment variables** (add them yourself, never paste keys in chat):
+- `STRIPE_SECRET_KEY` (test key `sk_test_…` while testing, live key later)
+- `STRIPE_WEBHOOK_SECRET` (`whsec_…` from the webhook endpoint below)
+- `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API → the *secret* key; server-side only)
+- Optional: `APP_URL` (default `https://app.pumpdownrefrigeration.net`), `AI_TOPUP_MICRO` (default 3000000 = about $3.00 of AI)
+
+**Stripe setup (test mode first):**
+- Products with lookup keys: `technician_monthly` ($9.99), `supervisor_monthly` ($24.99), `contractor_monthly` ($50), `extra_tech_monthly` ($5 recurring monthly), `ai_topup_5` ($5 one-time).
+- Customer portal: update payment method, invoice history, cancel at end of period, plan switching OFF (the app handles plan changes), Terms and Privacy links.
+- Webhook endpoint `https://app.pumpdownrefrigeration.net/api/stripe-webhook`, events: `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `checkout.session.completed`.
+
+**Billing mode switch** (SQL Editor):
+- `update app_settings set value='stripe' where key='billing_mode';` card-required 7-day Stripe trial. Promo codes still work.
+- `update app_settings set value='beta' where key='billing_mode';` no-card beta trial (default).
+
+**Rules built in:** comped accounts are never touched by Stripe; joining a team cancels the person's own subscription (queued, swept hourly); one trial per account, plus one per card in live mode; invited technicians never pay; the shared technician pool is split however the contractor wants and a technician can be moved between supervisors; removing a supervisor keeps their technicians on the team under the person who removed them.
+
+**Terms/Privacy** were rewritten for Pumpdown Software LLC and billing (version `2026-12-15`, everyone re-accepts on next sign-in). Have a flat-fee lawyer or the Colorado SBDC look at them before going live.
+
+**Don't** re-run `pumpdown-setup.sql` once real customers exist. It drops and rebuilds everything.

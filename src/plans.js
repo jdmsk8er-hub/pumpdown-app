@@ -6,3 +6,9 @@ export const PLANS = [
   { id: "contractor", name: "Contractor", price: "50",    limit: 50, seats: "2 supervisors + 10 technicians", storesNote: "50 locations shared across your team", circuitsNote: "Up to 6,000 circuits across your team", blurb: "For fleets and service contractors." },
 ];
 export const planById = (id) => PLANS.find((p) => p.id === id);
+
+// add-ons (the real prices live in Stripe; these are for display)
+export const SEAT_PRICE = "5";
+export const TOPUP_PRICE = "5";
+export const TOPUP_ANSWERS = 135;   // about $3.00 of AI at ~2.2 cents an answer
+export const PRICE_BY_PLAN = Object.fromEntries(PLANS.map((p) => [p.id, p.price]));

@@ -43,7 +43,7 @@ export function JoinConsent({ code, onDone }) {
     <div style={{ fontSize: 13, color: P.dim, marginBottom: 14 }}>You're signed in with your own account. Here's what changes.</div>
     <div style={{ fontSize: 14, lineHeight: 1.55, marginBottom: 14 }}>
       <div>• You join as a <b>{role}</b>.</div>
-      <div>• Your own <b>{pv.my_plan}</b> package ends, and its fee is dropped. {pv.inviter}'s package covers you.</div>
+      <div>• Your own <b>{pv.my_plan}</b> package ends and you stop paying for it. If you're being billed, we cancel that subscription for you, and any unused time is credited to your billing account. {pv.inviter}'s package covers you.</div>
       <div>• {pv.inviter} and anyone above them can see and edit your {m.locations || 0} location{(m.locations || 0) === 1 ? "" : "s"}{(m.technicians || 0) > 0 ? ` and see your ${m.technicians} technician${m.technicians === 1 ? "" : "s"}` : ""}.</div>
       <div>• Your people and locations come along. You can leave later and keep your locations.</div>
     </div>

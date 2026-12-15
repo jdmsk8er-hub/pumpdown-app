@@ -216,13 +216,37 @@ export async function loadTeam() {
 export async function loadInvites() {
   const { data, error } = await supabase.from("invites").select("*").order("created_at", { ascending: false }).limit(100);
   if (error) throw error;
-  return (data || []).map((i) => ({ id: i.id, code: i.code, role: i.role, label: i.label, used: !!i.used_by, expired: new Date(i.expires_at) < new Date(), inviterId: i.inviter_id, sentTo: i.sent_to || "" }));
+  return (data || []).map((i) => ({ id: i.id, code: i.code, role: i.role, label: i.label, used: !!i.used_by, expired: new Date(i.expires_at) < new Date(), inviterId: i.inviter_id, underId: i.under_id || null, sentTo: i.sent_to || "" }));
 }
 
-export async function createInvite(role, label) {
-  const { data, error } = await supabase.rpc("create_invite", { invite_role: role, invite_label: label || "" });
+export async function createInvite(role, label, under) {
+  const { data, error } = await supabase.rpc("create_invite", { invite_role: role, invite_label: label || "", p_under: under || null });
   if (error) throw error;
   return data;
+}
+
+export async function moveMember(member, newParent) {
+  const { error } = await supabase.rpc("move_member", { p_member: member, p_new_parent: newParent });
+  if (error) throw error;
+}
+
+// ── billing (Stripe) ─────────────────────────────────────────────────────────────────
+// 'beta' = no-card trial and promo codes; 'stripe' = card-required trial through Stripe
+export async function billingMode() {
+  const { data, error } = await supabase.rpc("billing_mode");
+  return error ? "beta" : data || "beta";
+}
+
+// action: checkout {plan} | topup | portal | change_plan {plan} | seats {qty} | process_queue
+export async function billingCall(action, extra = {}) {
+  const { data: { session } } = await supabase.auth.getSession();
+  let res;
+  try {
+    res = await fetch("/api/billing", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` }, body: JSON.stringify({ action, ...extra }) });
+  } catch (e) { throw new Error("Couldn't reach billing. Check your connection and try again."); }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(j.error || "Billing hit a problem. Try again."); e.reason = j.reason; throw e; }
+  return j;
 }
 
 export async function revokeInvite(code) {
