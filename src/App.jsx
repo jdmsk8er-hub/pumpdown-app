@@ -141,42 +141,42 @@ function DotWave(){
     const reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const dpr=Math.min(2,window.devicePixelRatio||1);
     let W=0,H=0,raf=0,last=performance.now(),t=0,parts=[];
-    const mouse={x:0,y:0,on:false,power:0};
+    const mouse={x:0,y:0,on:false,act:0};
     const hx=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
     const tints=[hx(P.cyan),hx(P.violet),hx(P.pink)];
     const build=()=>{
       W=c.offsetWidth; H=c.offsetHeight; c.width=W*dpr; c.height=H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
-      const n=Math.max(260,Math.min(1500,Math.round(W*H/950)));
+      const n=Math.max(200,Math.min(1100,Math.round(W*H/1250)));
       parts=Array.from({length:n},()=>{ const z=0.35+Math.random()*0.65; const tint=Math.random()<0.14?tints[(Math.random()*3)|0]:null;
-        return { x:Math.random()*W, y:Math.random()*H, vx:0, vy:0, z, r:0.7+z*1.6, a:0.3+z*0.65, ph:Math.random()*6.28, tint, core:6+Math.random()*80, sw:(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5), g:0.6+Math.random()*0.9 }; });
+        return { x:Math.random()*W, y:Math.random()*H, vx:0, vy:0, z, r:0.7+z*1.5, a:0.24+z*0.52, ph:Math.random()*6.28, tint, core:6+Math.random()*80, sw:(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5), g:0.6+Math.random()*0.9 }; });
     };
     build();
     const onResize=()=>build(); window.addEventListener("resize",onResize);
-    const move=e=>{ mouse.x=e.clientX; mouse.y=e.clientY; mouse.on=true; };
+    const move=e=>{ if(mouse.on){ mouse.act=Math.min(1,mouse.act+Math.hypot(e.clientX-mouse.x,e.clientY-mouse.y)/220); } else mouse.act=Math.max(mouse.act,0.25); mouse.x=e.clientX; mouse.y=e.clientY; mouse.on=true; };
     const leave=()=>{ mouse.on=false; };
     window.addEventListener("pointermove",move); window.addEventListener("pointerdown",move);
     window.addEventListener("pointerup",leave); window.addEventListener("pointercancel",leave); document.addEventListener("pointerleave",leave); window.addEventListener("blur",leave);
     const R=Math.max(300,Math.min(560,W*0.36));
     const step=(now)=>{
       const dt=Math.min(2.2,(now-last)/16.667); last=now; t+=0.0045*dt;
-      mouse.power+=((mouse.on?1:0)-mouse.power)*Math.min(1,0.06*dt);
+      mouse.act*=Math.exp(-dt/45); if(!mouse.on) mouse.act*=Math.exp(-dt/20);
       ctx.clearRect(0,0,W,H);
       for(let i=0;i<parts.length;i++){
         const p=parts[i];
-        // smooth, chaotic wind: layered sines of position and time, plus a lazy drift downward and sideways
-        const fx=Math.sin(p.y*0.0042+t*5.0+p.ph*0.15)+Math.sin((p.x+p.y)*0.0021-t*3.1)*0.8+0.35;
-        const fy=Math.cos(p.x*0.0036-t*4.2)*0.7+Math.sin(p.y*0.0027+t*2.3)*0.5+0.42;
-        const sp=0.55*p.z;
-        p.vx+=(fx*sp-p.vx)*0.018*dt; p.vy+=(fy*sp-p.vy)*0.018*dt;
-        if(mouse.power>0.01){
+        // slow wind plus a gentle spin around the whole screen
+        const fx=(Math.sin(p.y*0.0042+t*5.0+p.ph*0.15)+Math.sin((p.x+p.y)*0.0021-t*3.1)*0.8)*0.6;
+        const fy=(Math.cos(p.x*0.0036-t*4.2)*0.7+Math.sin(p.y*0.0027+t*2.3)*0.5)*0.6;
+        const rx=p.x-W/2, ry=p.y-H/2, rr=Math.hypot(rx,ry)||1;
+        const tx=-ry/rr*0.35, ty=rx/rr*0.35;
+        p.vx+=((fx+tx)*p.z-p.vx)*0.018*dt; p.vy+=((fy+ty)*p.z-p.vy)*0.018*dt;
+        // the pointer only stirs things while it is moving; when it sits still the pull fades and the snow drifts away again
+        if(mouse.act>0.01){
           const dx=mouse.x-p.x, dy=mouse.y-p.y; const d=Math.hypot(dx,dy)||1;
           if(d<R){
-            const k=(1-d/R); const pull=Math.sqrt(k)*k*0.02*mouse.power*dt; const nx=dx/d, ny=dy/d;
-            p.vx+=nx*pull*6.5*p.g; p.vy+=ny*pull*6.5*p.g;                       // gravity toward the pointer
-            p.vx+=-ny*pull*3.5*p.sw; p.vy+=nx*pull*3.5*p.sw;
-            { const tb=Math.sin(t*90+p.ph*3)*0.5*k*mouse.power*dt*0.08; p.vx+=-ny*tb+Math.cos(p.ph*5+t*70)*0.02*k*dt; p.vy+=nx*tb+Math.sin(p.ph*7+t*60)*0.02*k*dt; }   // turbulence so it reads as a living cloud, not a ring                  // a swirl so they orbit instead of just stacking up
-            if(d<p.core){ const push=(1-d/p.core)*0.55*dt; p.vx-=nx*push; p.vy-=ny*push; }  // soft core so they don't collapse to one dot
-            p.vx*=1-0.015*k*dt; p.vy*=1-0.015*k*dt;
+            const k=(1-d/R); const pull=Math.sqrt(k)*k*0.012*mouse.act*dt; const nx=dx/d, ny=dy/d;
+            p.vx+=nx*pull*6.5*p.g; p.vy+=ny*pull*6.5*p.g;
+            p.vx+=-ny*pull*1.5*p.sw; p.vy+=nx*pull*1.5*p.sw;
+            if(d<p.core){ const push=(1-d/p.core)*0.55*dt; p.vx-=nx*push; p.vy-=ny*push; }
           }
         }
         { const v=Math.hypot(p.vx,p.vy); if(v>2.3){ p.vx*=2.3/v; p.vy*=2.3/v; } }
