@@ -133,7 +133,7 @@ B07a Frozen Food,-2,-5
 B07b Ice Cream,-9,-10`;
 
 // ── interactive blizzard background ───────────────────────────────────────────────
-// Tens of thousands of tiny flakes drifting in a slow wind. The whole field circles the pointer (or the screen
+// A few thousand tiny white flakes drifting in a slow wind. The whole field circles the pointer (or the screen
 // center when there's no pointer) and gets pulled toward it while it moves. Kept the name DotWave so imports still work.
 // Flakes live in typed arrays and are painted straight into a pixel buffer, so it stays smooth. Phones get fewer flakes,
 // and it trims the count by itself if a device can't keep up.
@@ -145,19 +145,17 @@ function DotWave(){
     let W=0,H=0,raf=0,last=performance.now(),t=0,N=0,active=0,img=null,buf=null,R=300;
     let X,Y,VX,VY,Z,PH,CORE,G,SW,AL,RGB,LIFE;
     const mouse={x:0,y:0,on:false,act:0}; const cen={x:0,y:0};
-    const hx=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
-    const tints=[hx(P.cyan),hx(P.violet),hx(P.pink)];
     const pack=(r,g,b)=>((b<<16)|(g<<8)|r)>>>0;
     const respawn=(i,fresh)=>{ X[i]=Math.random()*W; Y[i]=Math.random()*H; VX[i]=0; VY[i]=0; LIFE[i]=fresh?1:0; };
     const build=()=>{
       W=c.offsetWidth; H=c.offsetHeight; c.width=W; c.height=H;           // 1 pixel per CSS pixel keeps it fast; the page scales it
       img=ctx.createImageData(W,H); buf=new Uint32Array(img.data.buffer);
-      const phone=W<700; N=Math.max(1500,Math.min(phone?5000:24000,Math.round(W*H/(phone?90:80)))); active=N;
+      const phone=W<700; N=Math.max(1200,Math.min(phone?2500:5000,Math.round(W*H/(phone?160:350)))); active=N;
       X=new Float32Array(N); Y=new Float32Array(N); VX=new Float32Array(N); VY=new Float32Array(N); Z=new Float32Array(N); PH=new Float32Array(N);
       CORE=new Float32Array(N); G=new Float32Array(N); SW=new Float32Array(N); AL=new Float32Array(N); RGB=new Uint32Array(N); LIFE=new Float32Array(N);
       for(let i=0;i<N;i++){ const z=0.35+Math.random()*0.65; Z[i]=z; PH[i]=Math.random()*6.28; CORE[i]=6+Math.random()*80; G[i]=0.6+Math.random()*0.9;
-        SW[i]=(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5); AL[i]=0.16+z*0.4;
-        const tint=Math.random()<0.14?tints[(Math.random()*3)|0]:null; RGB[i]=tint?pack(tint[0]|0,tint[1]|0,tint[2]|0):pack(226,236,255);
+        SW[i]=(Math.random()<0.18?-1:1)*(0.3+Math.random()*1.5); AL[i]=0.12+z*0.32;
+        RGB[i]=pack(246,248,255);   // all white; the different brightness comes from depth and a slow twinkle
         respawn(i,true); }
       cen.x=W/2; cen.y=H/2; R=Math.max(300,Math.min(560,W*0.36));
     };
@@ -171,7 +169,7 @@ function DotWave(){
     const step=(now)=>{
       const raw=now-last; const dt=Math.min(2.2,raw/16.667); last=now; t+=0.0045*dt;
       // trim the flake count if this device is struggling (and only ever down, never flapping)
-      frames++; slow+=raw>26?1:0; if(frames>=90){ if(slow>45&&active>2500) active=Math.max(2500,(active*0.8)|0); frames=0; slow=0; }
+      frames++; slow+=raw>26?1:0; if(frames>=90){ if(slow>45&&active>1200) active=Math.max(1200,(active*0.8)|0); frames=0; slow=0; }
       mouse.act*=Math.exp(-dt/45); if(!mouse.on) mouse.act*=Math.exp(-dt/20);
       { const tx2=mouse.on?mouse.x:W/2, ty2=mouse.on?mouse.y:H/2, ease=Math.min(1,(mouse.on?0.03:0.012)*dt); cen.x+=(tx2-cen.x)*ease; cen.y+=(ty2-cen.y)*ease; }
       buf.fill(0);
