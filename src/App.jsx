@@ -645,7 +645,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const fmt=d=>d?new Date(d).toLocaleDateString(undefined,{ month:"short", day:"numeric", year:"numeric" }):"";
     const credit=Number(profile?.ai_credit_micro)||0;
     const seats=Number(profile?.stripe_seats)||0;
-    const waitProfile=async(cond)=>{ for(let i=0;i<10;i++){ const p=await refreshProfile?.(); if(p&&cond(p)) return true; await new Promise(r=>setTimeout(r,2000)); } return false; };
+    const waitProfile=async(cond)=>{ for(let i=0;i<10;i++){ const p=await refreshProfile?.(); if(p&&cond(p)) return true; await new Promise(r=>setTimeout(r,1200)); } return false; };
     const run=async(key,fn,keepBusy)=>{ setPlanMsg(""); setBBusy(key); try{ await fn(); }catch(e){ setPlanMsg(e.message||"Something went wrong."); keepBusy=false; } if(!keepBusy) setBBusy(""); };
     const toStripe=(key,action,extra)=>run(key,async()=>{ const r=await billingCall(action,extra); window.location.href=r.url; },true);
     const pick=async(p)=>{

@@ -79,3 +79,6 @@ Run `pumpdown-migration-v12.sql` first (adds `note_reads`, safe to run twice). T
 
 ## v13–v17 — blizzard background (v17: 5,000 dim white flakes on desktop, 2,500 on phones)
 The dot-wave background is now a drifting blizzard that slowly spins around the whole screen and gets gently stirred by the cursor (or your finger on a phone) only while it is moving. It pauses when the tab is hidden and shows a still frame if the device asks for reduced motion. No SQL needed; v13 includes everything in v12.
+
+## v18 — faster billing changes
+Plan switches and extra-seat changes now update the database right when Stripe confirms them (the webhook still arrives afterwards as a backup), so the screen updates in a second or two. Coming back with the browser's back arrow from Stripe now reloads the page fresh. No SQL needed.

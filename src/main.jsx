@@ -76,6 +76,9 @@ function Root() {
     } catch (e) {}
     return 0;
   });
+  // coming back with the browser's back arrow (from Stripe's portal or checkout) can show a stale frozen page; reload it fresh
+  useEffect(()=>{ const h=e=>{ if(e.persisted) window.location.reload(); }; window.addEventListener("pageshow",h); return ()=>window.removeEventListener("pageshow",h); },[]);
+
   // coming back from Stripe Checkout (?billing=success|topup|cancel)
   const [ret] = useState(() => {
     try {

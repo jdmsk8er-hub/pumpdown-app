@@ -38,6 +38,18 @@ export function normalizeSubscription(sub) {
   };
 }
 
+// Write the subscription we just changed straight to the database, so the screen updates in a second or two.
+// Best effort: the Stripe webhook still arrives afterwards and is the safety net (an older event is simply ignored).
+export async function applyNow(sub, uid) {
+  try {
+    if (!sub || !sub.id || !sub.items) return;
+    await svcRpc("billing_apply_subscription", {
+      p_event: `api_${sub.id}_${Date.now()}`, p_type: "customer.subscription.updated", p_created: Math.floor(Date.now() / 1000),
+      p_uid: uid, p_customer: customerIdOf(sub), p_sub: normalizeSubscription(sub),
+    });
+  } catch (e) { console.error("applyNow failed (webhook will catch up):", e.message); }
+}
+
 export const customerIdOf = (sub) => (typeof sub.customer === "string" ? sub.customer : sub.customer?.id) || null;
 
 // Cancel subscriptions the database queued (someone joined a team, or paid twice). Only that user's, or everyone's if uid is null.
