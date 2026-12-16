@@ -1,10 +1,14 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, ackAlarms, deleteAlarms, loadRecentNotes, setNoteStates, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
+import { updateRack, loadStoreUpdates, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, ackAlarms, deleteAlarms, loadRecentNotes, setNoteStates, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL, SEAT_PRICE, TOPUP_PRICE, TOPUP_ANSWERS } from "./plans.js";
 import { CONTACT_EMAIL } from "./legal.js";
 import { installAvailable, openInstallHelp } from "./install.js";
 import { analyzeCase, groupFindings, checksFor } from "./analyze.js";
+import { PTTool, AlarmDecoder, SinceLastCard, SummarySheet } from "./Tools.jsx";
+import { matchFluid } from "./pt.js";
+import { rollStamp, sinceLast } from "./visit.js";
+import { P, F, FB, FM, R, RB, sCol, card, lbl, inp, seg, primary, ghost, head, badge } from "./theme.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
@@ -14,17 +18,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 //  Pumpdown: ask-anything assistant (reads live data, deep-links) + proactive briefing
 // ═══════════════════════════════════════════════════════════════════════════
 
-const P = {
-  bg0:"#080611", bg1:"#0C0A1A", panel:"#141029", panel2:"#191338",
-  line:"#2A2150", lineLt:"#3C2F70",
-  blue:"#3B82F6", cyan:"#38BDF8", sky:"#5B9DF9",
-  violet:"#8B5CF6", purple:"#A855F7", magenta:"#E83FB0", pink:"#F472D0",
-  txt:"#ECE8FB", frost:"#F6F3FF", dim:"#8B83B0", pewter:"#6F6796",
-  green:"#34D399", amber:"#FBBF24", orange:"#FB923C", crit:"#FB5773",
-};
-const F=`'Oswald','Segoe UI',sans-serif`, FB=`'Inter','Segoe UI',sans-serif`, FM=`'Space Mono',ui-monospace,monospace`;
-const DAY=86400000, STEP=30*60000, R=14, RB=10;
-const sCol = s => ({ ok:P.green, warn:P.amber, crit:P.crit }[s] || P.dim);
+const DAY=86400000, STEP=30*60000;
 const PCATS = [["belts","Belts"],["filters","Filters"],["fans","Fans"],["motors","Motors"],["coils","Coils"]];
 
 const rng = s => () => { s|=0; s=s+0x6D2B79F5|0; let t=Math.imul(s^s>>>15,1|s); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; };
@@ -241,14 +235,6 @@ function DotWave(){
 
 // ── atoms ──────────────────────────────────────────────────────────────────────────
 const Dot=({s})=><span style={{ width:8,height:8,borderRadius:"50%",background:sCol(s),boxShadow:`0 0 8px ${sCol(s)}`,display:"inline-block",flexShrink:0 }}/>;
-const card={ background:`linear-gradient(180deg, ${P.panel2}, ${P.panel})`, border:`1px solid ${P.line}`, borderRadius:R };
-const lbl={ display:"block", color:P.dim, fontSize:10, fontWeight:600, textTransform:"uppercase", letterSpacing:1.2, marginBottom:5, fontFamily:F };
-const inp={ colorScheme:"dark", width:"100%", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, color:P.txt, padding:"9px 11px", fontSize:13, boxSizing:"border-box", outline:"none", fontFamily:FB };
-const seg=(on,tint=P.cyan)=>({ background:on?P.panel2:"transparent", border:`1px solid ${on?tint:P.line}`, color:on?tint:P.dim, borderRadius:RB, padding:"7px 13px", cursor:"pointer", fontFamily:F, fontWeight:600, fontSize:12.5, letterSpacing:.5 });
-const primary={ background:`linear-gradient(135deg, ${P.violet}, ${P.magenta})`, border:"none", color:"#fff", borderRadius:RB, padding:"9px 16px", cursor:"pointer", fontWeight:600, fontFamily:F, letterSpacing:.5, fontSize:13 };
-const ghost={ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"9px 14px", cursor:"pointer", fontWeight:600, fontFamily:F, letterSpacing:.5, fontSize:13 };
-const head={ fontFamily:F, fontWeight:600, fontSize:13, letterSpacing:1.5, color:P.dim, margin:"4px 2px 12px" };
-const badge=col=>({ fontFamily:F, fontWeight:700, fontSize:9, letterSpacing:.8, padding:"2px 7px", borderRadius:6, color:col, background:col+"1A", border:`1px solid ${col}55` });
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
 export default function App({ profile, onSignOut, refreshProfile }){
@@ -357,6 +343,25 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const loadReqs=async()=>{ try{ let rs=await loadJoinRequests(); let joined=false; for(const r of rs.filter(x=>x.fits)){ try{ const c=await checkJoinRequest(r.id); if(c.status==="joined") joined=true; }catch(e){} } if(joined){ await reload(); rs=await loadJoinRequests(); setJoinMsg("A waiting request now fits and has been completed."); } setJoinReqs(rs); }catch(e){ setJoinReqs([]); } };
   useEffect(()=>{ if(node.screen==="team"){ loadInvites().then(setInvites).catch(()=>{}); loadReqs(); setJoinMsg(""); } if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
+  // "Since your last visit": a visit ends after 30 quiet minutes. The time is kept on this device only.
+  const [prevVisit,setPrevVisit]=useState(null); const [storeUpd,setStoreUpd]=useState([]); const [sumOpen,setSumOpen]=useState(null);
+  useEffect(()=>{
+    if(node.screen!=="store"||!node.storeId||!profile?.id) return;
+    const key=`pd_visit_${profile.id}_${node.storeId}`; let stored=null;
+    try{ stored=JSON.parse(window.localStorage.getItem(key)||"null"); }catch(e){}
+    const next=rollStamp(stored,Date.now());
+    try{ window.localStorage.setItem(key,JSON.stringify(next)); }catch(e){}
+    setPrevVisit(next.prev);
+    let live=true; loadStoreUpdates(node.storeId,Date.now()-30*86400000).then(u=>{ if(live) setStoreUpd(u); }).catch(()=>{ if(live) setStoreUpd([]); });
+    return ()=>{ live=false; };
+  },[node.screen,node.storeId,profile?.id]);
+  useEffect(()=>{ if(!sumOpen||!aStore) return; let live=true; loadStoreUpdates(aStore.id,Date.now()-30*86400000).then(u=>{ if(live) setStoreUpd(u); }).catch(()=>{}); return ()=>{ live=false; }; },[!!sumOpen,aStore?.id]);
+  // the whole location's history is needed to say what changed (not only the cases that are out of range)
+  useEffect(()=>{
+    if(node.screen!=="store") return; const st=stores.find(x=>x.id===node.storeId); if(!st) return;
+    const ids=[]; (st.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(!(c.dbId in histories)) ids.push(c.dbId); })); if(!ids.length) return;
+    let live=true; (async()=>{ for(let i=0;i<Math.min(ids.length,240);i+=30){ try{ const h=await loadHistory(ids.slice(i,i+30)); if(live) setHistories(p=>({...p,...h})); }catch(e){ break; } } })(); return ()=>{ live=false; };
+  },[node.screen,node.storeId,stores]);
   const roleOfId=id=>ROLE_LABEL[team.find(m=>m.id===id)?.role]||"Member";
   const fmtAt=t=>new Date(t).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
   const submitLoc=async()=>{
@@ -519,7 +524,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {(()=>{ const refs=[...new Set((aStore.racks||[]).map(rackRefrig).filter(Boolean))]; return refs.length>0 && <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>Refrigerant: <span style={{ color:P.frost }}>{refs.join(" · ")}</span></div>; })()}
         {(()=>{ const n=(aStore.racks||[]).reduce((a,r)=>a+r.cases.length,0); return n>0 && <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>Circuits: <span style={{ color:n>=180?P.amber:P.frost }}>{n} of 200</span></div>; })()}
         {aStore.ownerId!==profile.id && <div style={{ fontSize:12, color:P.cyan, marginTop:6 }}>Maintained by {nameOf(aStore.ownerId)} · {roleOfId(aStore.ownerId)}</div>}
+        {(aStore.racks||[]).length>0 && <button onClick={()=>setSumOpen({})} style={{ ...ghost, marginTop:12 }}>Service summary</button>}
       </div>
+      {(aStore.racks||[]).length>0 && <SinceLastCard data={sinceLast({ store:aStore, histories, prev:prevVisit, updates:storeUpd, nameOf })} onOpen={it=>go({screen:"case",storeId:aStore.id,rackId:it.rackId,caseId:it.c.id})}/>}
       {editStore && <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ display:"grid", gap:11 }}>
           <div><label style={lbl}>Name</label><input style={inp} value={storeForm.name||""} onChange={e=>setStoreForm(f=>({...f,name:e.target.value}))}/></div>
@@ -938,6 +945,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
+  const PtScreen = () => (<Wrap><Crumb path={["Tools","Superheat & PT"]} onBack={back}/><PTTool key={node.fluid||"x"} initialFluid={node.fluid||null}/></Wrap>);
+  const AlarmScreen = () => (<Wrap><Crumb path={["Tools","Alarm decoder"]} onBack={back}/><AlarmDecoder/></Wrap>);
   const Activity = () => (
     <Wrap>
       <Crumb path={["Activity"]} onBack={back}/>
@@ -1070,7 +1079,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
               {a.n>0 && <div style={{ fontSize:10.5, color:P.pewter, marginTop:8 }}>Based on {a.n} report{a.n===1?"":"s"} in the last 30 days. Readings taken during defrost aren't counted.</div>}
             </>}
             {old && <div style={{ fontSize:12, color:P.dim, marginTop:8 }}>Earlier note: {old}</div>}
-            <button onClick={()=>askCase(aCase.id)} style={{ ...seg(false), marginTop:10 }}>Ask Pumpdown about this case</button>
+            <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:10 }}>
+              <button onClick={()=>askCase(aCase.id)} style={seg(false)}>Ask Pumpdown about this case</button>
+              <button onClick={()=>setSumOpen({ rackId:aRack.id, caseId:aCase.id })} style={seg(false)}>Service summary</button>
+              <button onClick={()=>go({screen:"pt",fluid:matchFluid(aCase.refrig||rackRefrig(aRack))})} style={seg(false)}>Superheat & PT</button>
+            </div>
           </div>); })()}
           <div style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderLeft:`3px solid ${P.green}`, borderRadius:R, padding:"11px 15px", marginBottom:16 }}>
             <div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:3 }}>CASE SUMMARY</div>
@@ -1340,7 +1353,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="alarms" ? AlarmScreen() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -1365,6 +1378,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       </div>
 
       {/* drawer */}
+      {sumOpen && aStore && (()=>{ const r=sumOpen.rackId?(aStore.racks||[]).find(x=>x.id===sumOpen.rackId):null; const c=r&&sumOpen.caseId?r.cases.find(x=>x.id===sumOpen.caseId):null; return <SummarySheet store={aStore} caseSel={c?{c,r}:null} analysis={AN} histories={histories} updates={storeUpd} nameOf={nameOf} tech={user.name} onClose={()=>setSumOpen(null)}/>; })()}
       {drawer && (<>
         <div onClick={()=>setDrawer(false)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.6)", zIndex:40 }}/>
         <div style={{ position:"fixed", top:0, left:0, bottom:0, width:"90%", maxWidth:460, background:P.bg1, borderRight:`1px solid ${P.lineLt}`, zIndex:50, padding:"18px 16px", overflowY:"auto", boxShadow:`0 0 60px ${P.magenta}22` }}>
@@ -1384,7 +1398,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
               <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
             </div>; })()}
-          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
+          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],["Superheat & PT chart", ()=>{ go({screen:"pt"}); setDrawer(false); }],["Alarm decoder", ()=>{ go({screen:"alarms"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>

@@ -419,6 +419,14 @@ export async function loadUpdates(unitId) {
   return rows;
 }
 
+// All notes and photos for one location since a time. Used by "since your last visit" and the service summary.
+export async function loadStoreUpdates(storeId, sinceMs) {
+  const since = new Date(sinceMs).toISOString();
+  const { data, error } = await supabase.from("case_updates").select("id,store_id,unit_id,author_id,body,photo_path,created_at").eq("store_id", storeId).gte("created_at", since).order("created_at", { ascending: false }).limit(80);
+  if (error) throw error;
+  return (data || []).map((u) => ({ id: u.id, storeId: u.store_id, unitId: u.unit_id, authorId: u.author_id, body: u.body || "", hasPhoto: !!u.photo_path, at: new Date(u.created_at).getTime() }));
+}
+
 export async function addUpdate({ storeId, kind, unitId, body, file }) {
   let path = null;
   if (file) {
