@@ -101,3 +101,8 @@ New pd mark and wordmark: favicon, home-screen icon (apple-touch-icon + manifest
 - `src/Admin.jsx`: owner-only screen. Menu → "Owner dashboard", or open `/#admin`. Buckets: Paying, Card trial, Promo code, Signed up (no card), Payment problem, Canceled, Team member. Money estimates, AI cost, trials ending in 3 days, signups per day, and a source table (site visits → app visits → signups → card → promo → paying).
 - `src/track.js`: remembers `?src=` (e.g. `?src=tiktok`), sends it with sign-up as user metadata, and counts one app visit per browser session. The website (v6) does the same and passes `src` on to the app links.
 - `public/privacy.html`: one line added about source tracking.
+
+## v24 — Owner money section
+- Run `pumpdown-migration-v14.sql` first (needs v13): `owner_costs`, `owner_prefs`, `admin_finance()`, `admin_cost_save()`, `admin_cost_delete()`, `admin_set_tax_pct()`. Owner-only; safe to re-run.
+- `netlify/functions/admin-stripe.mjs` (`POST /api/admin-stripe`): read-only. Checks the caller is signed in AND on the owner list, then reads Stripe balance transactions + balance (sales, refunds, fees, net for this and last month, Denver time). Uses the existing `STRIPE_SECRET_KEY`; nothing new to set in Netlify.
+- Dashboard: "Needs attention", one-tap shortcuts (Stripe, Mercury, Claude console, Supabase, Netlify, GitHub, Resend, Bitwarden, CO SOS), "Profit and costs" (editable fixed costs incl. yearly, AI cost, profit before income tax, optional set-aside %).

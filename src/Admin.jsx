@@ -34,6 +34,156 @@ function Card({ title, children, right }) {
   );
 }
 
+
+const usdS = (c) => (c < 0 ? "-" : "") + usd(Math.abs(c));
+const LINKS = [
+  ["Stripe", "https://dashboard.stripe.com/dashboard"],
+  ["Mercury", "https://app.mercury.com/"],
+  ["Claude usage", "https://console.anthropic.com/"],
+  ["Supabase", "https://supabase.com/dashboard/projects"],
+  ["Netlify", "https://app.netlify.com/"],
+  ["GitHub", "https://github.com/jdmsk8er-hub/pumpdown-app"],
+  ["Resend", "https://resend.com/emails"],
+  ["Bitwarden", "https://vault.bitwarden.com/"],
+  ["CO annual report", "https://www.coloradosos.gov/"],
+];
+
+function Shortcuts() {
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
+      {LINKS.map(([t, h]) => (
+        <a key={t} href={h} target="_blank" rel="noopener noreferrer" style={{ background: P.panel, border: `1px solid ${P.line}`, color: P.cyan, borderRadius: 999, padding: "6px 11px", fontSize: 12.5, fontWeight: 600, textDecoration: "none" }}>{t} ↗</a>
+      ))}
+    </div>
+  );
+}
+
+function Attention({ items }) {
+  return (
+    <Card title="Needs attention">
+      {items.length === 0 ? <div style={{ color: P.green, fontSize: 13.5 }}>Nothing right now.</div> : items.map((t, i) => (
+        <div key={i} style={{ fontSize: 13.5, color: t.bad ? P.crit : P.amber, padding: "4px 0", lineHeight: 1.4 }}>• {t.text}</div>
+      ))}
+    </Card>
+  );
+}
+
+function CostRow({ c, onSaved }) {
+  const [edit, setEdit] = useState(c.id === null);
+  const [f, setF] = useState({ name: c.name || "", amount: c.amount_cents ? (c.amount_cents / 100).toFixed(2) : "", period: c.period || "monthly", note: c.note || "" });
+  const [msg, setMsg] = useState(""); const [del, setDel] = useState(false);
+  const inp = { background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 10px", fontFamily: F, fontSize: 14, boxSizing: "border-box", width: "100%", marginBottom: 6 };
+  const save = async () => {
+    setMsg("");
+    const dollars = parseFloat(String(f.amount || "0").replace(/[$,]/g, ""));
+    if (!f.name.trim()) return setMsg("Give it a name.");
+    if (!(dollars >= 0)) return setMsg("Amount should be a number.");
+    const { error } = await supabase.rpc("admin_cost_save", { p_id: c.id, p_name: f.name, p_amount_cents: Math.round(dollars * 100), p_period: f.period, p_note: f.note });
+    if (error) return setMsg(error.message);
+    setEdit(false); onSaved();
+  };
+  const remove = async () => { const { error } = await supabase.rpc("admin_cost_delete", { p_id: c.id }); if (error) return setMsg(error.message); onSaved(); };
+  if (!edit) {
+    const mo = c.period === "yearly" ? c.amount_cents / 12 : c.amount_cents;
+    return (
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderTop: `1px solid ${P.line}`, alignItems: "baseline" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, color: P.frost }}>{c.name}</div>
+          <div style={{ fontSize: 11.5, color: c.amount_cents ? P.dim : P.amber }}>{usd(c.amount_cents)}/{c.period === "yearly" ? "year" : "month"}{c.period === "yearly" && c.amount_cents ? ` (${usd(mo)}/mo)` : ""}{c.note ? ` · ${c.note}` : ""}</div>
+        </div>
+        <button onClick={() => setEdit(true)} style={{ background: "none", border: "none", color: P.cyan, fontFamily: F, fontSize: 13, cursor: "pointer", flexShrink: 0 }}>Edit</button>
+      </div>
+    );
+  }
+  return (
+    <div style={{ padding: "9px 0", borderTop: `1px solid ${P.line}` }}>
+      <input style={inp} placeholder="Name (e.g. Netlify)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <div style={{ display: "flex", gap: 6 }}>
+        <input style={{ ...inp, flex: 1 }} inputMode="decimal" placeholder="Amount in $" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <select style={{ ...inp, flex: 1 }} value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}><option value="monthly">per month</option><option value="yearly">per year</option></select>
+      </div>
+      <input style={inp} placeholder="Note (optional)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+      {msg && <div style={{ color: P.crit, fontSize: 12.5, marginBottom: 6 }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button onClick={save} style={{ background: `linear-gradient(135deg, ${P.violet}, ${P.magenta})`, border: "none", color: "#fff", borderRadius: 8, padding: "8px 14px", fontFamily: F, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Save</button>
+        <button onClick={() => (c.id === null ? onSaved() : setEdit(false))} style={{ background: "transparent", border: `1px solid ${P.line}`, color: P.dim, borderRadius: 8, padding: "8px 14px", fontFamily: F, fontSize: 13, cursor: "pointer" }}>Cancel</button>
+        {c.id !== null && (del
+          ? <button onClick={remove} style={{ marginLeft: "auto", background: P.crit, border: "none", color: "#fff", borderRadius: 8, padding: "8px 14px", fontFamily: F, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Really delete</button>
+          : <button onClick={() => setDel(true)} style={{ marginLeft: "auto", background: "transparent", border: `1px solid ${P.line}`, color: P.crit, borderRadius: 8, padding: "8px 14px", fontFamily: F, fontSize: 13, cursor: "pointer" }}>Delete</button>)}
+      </div>
+    </div>
+  );
+}
+
+function Profit({ fin, stripe, aiMonth, reload }) {
+  const [adding, setAdding] = useState(false);
+  const [pct, setPct] = useState(fin?.tax_pct ?? "");
+  const [pctMsg, setPctMsg] = useState("");
+  useEffect(() => { setPct(fin?.tax_pct ?? ""); }, [fin?.tax_pct]);
+  if (!fin) return <Card title="Profit and costs"><div style={{ color: P.dim, fontSize: 13.5, lineHeight: 1.5 }}>Not turned on yet. Run <b>pumpdown-migration-v14.sql</b> in Supabase, then tap Refresh.</div></Card>;
+  const costs = fin.costs || [];
+  const fixed = costs.reduce((t, c) => t + (c.period === "yearly" ? c.amount_cents / 12 : c.amount_cents), 0);
+  const p = Number(fin.tax_pct) || 0;
+  const cols = stripe && !stripe.error ? [["This month so far", stripe.this, fin.ai_this_micro], ["Last month", stripe.last, fin.ai_last_micro]] : [];
+  const row = (label, vals, o = {}) => (
+    <tr style={{ borderTop: o.line ? `1px solid ${P.lineLt}` : "none" }}>
+      <td style={{ padding: "5px 6px 5px 0", color: o.bold ? P.frost : P.dim, fontWeight: o.bold ? 700 : 400 }}>{label}</td>
+      {vals.map((v, i) => <td key={i} style={{ padding: "5px 0 5px 6px", textAlign: "right", fontWeight: o.bold ? 700 : 400, color: o.color ? o.color(v) : P.txt }}>{usdS(v)}</td>)}
+    </tr>
+  );
+  const calc = cols.map(([, st, ai]) => { const aiC = Math.round(Number(ai || 0) / 10000); const profit = st.net - fixed - aiC; const aside = profit > 0 ? Math.round(profit * p / 100) : 0; return { st, aiC, profit, aside }; });
+  const saveTax = async () => {
+    setPctMsg("");
+    const v = String(pct).trim() === "" ? null : Number(pct);
+    if (v !== null && !(v >= 0 && v <= 60)) return setPctMsg("Pick a number from 0 to 60.");
+    const { error } = await supabase.rpc("admin_set_tax_pct", { p_pct: v });
+    if (error) return setPctMsg(error.message);
+    setPctMsg("Saved."); reload();
+  };
+  return (
+    <Card title="Profit and costs">
+      {stripe === undefined && <div style={{ color: P.dim, fontSize: 13 }}>Loading Stripe numbers…</div>}
+      {stripe?.error && <div style={{ color: P.crit, fontSize: 13, lineHeight: 1.5, marginBottom: 8 }}>Couldn't load Stripe numbers: {stripe.error}</div>}
+      {cols.length > 0 && (
+        <>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
+            <thead><tr style={{ color: P.dim, fontSize: 11.5 }}><th style={{ textAlign: "left", fontWeight: 500 }}></th>{cols.map(([l]) => <th key={l} style={{ textAlign: "right", fontWeight: 500, paddingLeft: 6 }}>{l}</th>)}</tr></thead>
+            <tbody>
+              {row("Sales (gross)", calc.map((c) => c.st.gross))}
+              {row("Refunds", calc.map((c) => -c.st.refunds))}
+              {row("Stripe fees", calc.map((c) => -c.st.fees))}
+              {row("Net from Stripe", calc.map((c) => c.st.net), { line: true, bold: true })}
+              {row("Your fixed costs", calc.map(() => -Math.round(fixed)))}
+              {row("AI cost", calc.map((c) => -c.aiC))}
+              {row("Profit before income tax", calc.map((c) => c.profit), { line: true, bold: true, color: (v) => (v < 0 ? P.crit : P.green) })}
+              {p > 0 && row(`Set aside (${p}%)`, calc.map((c) => -c.aside))}
+              {p > 0 && row("Left over", calc.map((c) => c.profit - c.aside), { bold: true })}
+            </tbody>
+          </table>
+          <div style={{ fontSize: 12.5, color: P.dim, marginTop: 8 }}>Stripe balance: <b style={{ color: P.frost }}>{usd(stripe.balance.available)}</b> available, <b style={{ color: P.frost }}>{usd(stripe.balance.pending)}</b> still pending (on its way to Mercury).</div>
+          {stripe.truncated && <div style={{ fontSize: 12, color: P.amber, marginTop: 4 }}>You have a lot of Stripe activity, so older entries this month may be missing. Check Stripe for the exact totals.</div>}
+        </>
+      )}
+
+      <div style={{ marginTop: 14, color: P.frost, fontWeight: 600, fontSize: 14 }}>Your fixed costs <span style={{ color: P.dim, fontWeight: 400, fontSize: 12 }}>· about {usd(Math.round(fixed))}/month</span></div>
+      <div style={{ fontSize: 11.5, color: P.pewter, margin: "2px 0 6px" }}>Things that keep the app running. Yearly items are split across 12 months. Fill in the $0 lines or delete them.</div>
+      {costs.map((c) => <CostRow key={c.id} c={c} onSaved={reload} />)}
+      {adding && <CostRow c={{ id: null, name: "", amount_cents: 0, period: "monthly", note: "" }} onSaved={() => { setAdding(false); reload(); }} />}
+      {!adding && <button onClick={() => setAdding(true)} style={{ marginTop: 8, background: "transparent", border: `1px dashed ${P.lineLt}`, color: P.cyan, borderRadius: 8, padding: "8px 12px", fontFamily: F, fontSize: 13, cursor: "pointer", width: "100%" }}>+ Add a cost</button>}
+
+      <div style={{ marginTop: 16, color: P.frost, fontWeight: 600, fontSize: 14 }}>Tax set-aside</div>
+      <div style={{ display: "flex", gap: 8, margin: "6px 0 4px", alignItems: "center" }}>
+        <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" placeholder="%" style={{ width: 80, background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 10px", fontFamily: F, fontSize: 14 }} />
+        <span style={{ color: P.dim, fontSize: 13 }}>% of profit</span>
+        <button onClick={saveTax} style={{ background: P.panel2, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 12px", fontFamily: F, fontSize: 13, cursor: "pointer" }}>Save</button>
+        {pctMsg && <span style={{ color: pctMsg === "Saved." ? P.green : P.crit, fontSize: 12.5 }}>{pctMsg}</span>}
+      </div>
+      <div style={{ fontSize: 11.5, color: P.pewter, lineHeight: 1.5 }}>This is only a savings target, not tax advice. Ask the Colorado SBDC or an accountant what percentage to use. Sales tax is not calculated here (Stripe's tax tool is off). Ask whether software subscriptions are taxable for you.</div>
+      <div style={{ fontSize: 11.5, color: P.pewter, lineHeight: 1.5, marginTop: 6 }}>AI cost comes from the app's own usage log. Anthropic's invoice is the real number, so compare it now and then. Costs that aren't listed (your phone, equipment, the Mercury fees) aren't counted.</div>
+    </Card>
+  );
+}
+
 export default function Admin({ onBack }) {
   const [ov, setOv] = useState(undefined);   // undefined = loading, null = not the owner
   const [users, setUsers] = useState([]);
@@ -41,6 +191,8 @@ export default function Admin({ onBack }) {
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [fin, setFin] = useState(null);
+  const [stripe, setStripe] = useState(undefined);
 
   const load = useCallback(async () => {
     setBusy(true); setErr("");
@@ -49,6 +201,15 @@ export default function Admin({ onBack }) {
       if (a.error) throw a.error;
       if (b.error) throw b.error;
       setOv(a.data || null); setUsers(b.data || []);
+      Promise.resolve(supabase.rpc("admin_finance")).then(({ data, error }) => setFin(error ? null : data)).catch(() => setFin(null));
+      (async () => {
+        try {
+          const { data: ss } = await supabase.auth.getSession();
+          const r = await fetch("/api/admin-stripe", { method: "POST", headers: { Authorization: `Bearer ${ss?.session?.access_token || ""}` } });
+          const j = await r.json().catch(() => ({}));
+          setStripe(r.ok ? j : { error: j.error || `Error ${r.status}` });
+        } catch (e) { setStripe({ error: "Couldn't reach Stripe." }); }
+      })();
     } catch (e) { setErr(e.message || "Couldn't load."); setOv(null); }
     setBusy(false);
   }, []);
@@ -83,6 +244,14 @@ export default function Admin({ onBack }) {
   const aiMonth = Number(ov.ai_month_micro) || 0;
   const days = ov.signups_by_day || [];
   const maxDay = Math.max(1, ...days.map((d) => d.n));
+  const attention = [];
+  if ((counts.problem || 0) > 0) attention.push({ bad: true, text: `${counts.problem} payment problem${counts.problem > 1 ? "s" : ""}. Check Stripe and email them.` });
+  if ((ov.ending_soon || []).length > 0) attention.push({ text: `${ov.ending_soon.length} trial${ov.ending_soon.length > 1 ? "s" : ""} ending in the next 3 days.` });
+  if (stripe?.error) attention.push({ bad: true, text: `Stripe numbers didn't load: ${stripe.error}` });
+  if (mrr > 0 && aiMonth / 1e6 > (mrr / 100) * 0.4) attention.push({ text: `AI cost is ${Math.round((aiMonth / 1e6) / (mrr / 100) * 100)}% of monthly revenue this month. Worth a look.` });
+  const blanks = (fin?.costs || []).filter((c) => !c.amount_cents).length;
+  if (blanks > 0) attention.push({ text: `${blanks} cost line${blanks > 1 ? "s are" : " is"} still $0 in Profit and costs. Fill in or delete.` });
+  if (!fin) attention.push({ text: "Profit and costs isn't on yet. Run the v14 SQL." });
   const funnelAll = (ov.funnel || []).filter((f) => f.site || f.app || f.signups).sort((a, b) => (b.signups - a.signups) || ((b.site + b.app) - (a.site + a.app)));
   const funnel = funnelAll.slice(0, 10);
 
@@ -91,6 +260,9 @@ export default function Admin({ onBack }) {
       {head}
       <div style={{ fontFamily: F, fontWeight: 600, fontSize: 22, color: P.frost, marginBottom: 2 }}>Owner dashboard</div>
       <div style={{ color: P.pewter, fontSize: 12, marginBottom: 14 }}>Updated {ago(ov.as_of)}. Tap a box to filter the list below.</div>
+
+      <Shortcuts />
+      <Attention items={attention} />
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
         {TILES.map((k) => {
@@ -119,6 +291,8 @@ export default function Admin({ onBack }) {
           {mrr > 0 && ` AI this month is ${Math.round((aiMonth / 1e6) / (mrr / 100) * 100)}% of current monthly revenue.`}
         </div>
       </Card>
+
+      <Profit fin={fin} stripe={stripe} aiMonth={aiMonth} reload={load} />
 
       {(ov.ending_soon || []).length > 0 && (
         <Card title="Trials ending in the next 3 days">
