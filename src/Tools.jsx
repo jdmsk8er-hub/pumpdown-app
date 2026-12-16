@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { P, F, FB, FM, R, RB, card, lbl, inp, seg, primary, ghost, badge } from "./theme.js";
-import { PT_FLUIDS, PT_SOURCE, atmPsia, P_STD, clampFt, matchFluid, satTemp, satPsig, superheat, subcool, chartRows, fmtP, getPosition, lookupElevationFt, ELEV_SOURCE } from "./pt.js";
+import { PT_FLUIDS, sourceFor, atmPsia, P_STD, clampFt, matchFluid, satTemp, satPsig, superheat, subcool, chartRows, fmtP, getPosition, lookupElevationFt, ELEV_SOURCE } from "./pt.js";
 import { ALARMS, ALARM_SOURCE, searchAlarms } from "./alarms.js";
 import { buildSummary, summarySubject, fmtWhen, fmtDay, statLabel } from "./visit.js";
 
@@ -10,7 +10,8 @@ const num = (s) => { const t = String(s ?? "").trim().replace(",", "."); if (t =
 const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : "-");
 
 const GROUPS = [
-  ["Commercial refrigeration", ["R-404A", "R-448A", "R-449A", "R-452A", "R-407C", "R-134a", "R-513A", "R-22"]],
+  ["Commercial refrigeration", ["R-404A", "R-507A", "R-448A", "R-449A", "R-452A", "R-454A", "R-454C", "R-407A", "R-407C", "R-134a", "R-513A", "R-22"]],
+  ["Natural refrigerants", ["R-744", "R-290", "R-600a"]],
   ["Air conditioning and heat pumps", ["R-410A", "R-454B", "R-32"]],
 ];
 const altOf = (id) => PT_FLUIDS.find((f) => f.id === id)?.alt || "";
@@ -65,6 +66,7 @@ export function PTTool({ initialFluid }) {
     : fluid === "R-404A"
       ? "R-404A has under 1°F of glide. Arkema publishes one pressure column for it, so values are good to about a degree."
       : `${fluid} is published as a single pressure column.`;
+  const src = sourceFor(fluid);
 
   return (
     <div>
@@ -135,7 +137,7 @@ export function PTTool({ initialFluid }) {
         </div>
       )}
 
-      <div style={{ fontSize: 11.5, color: P.pewter, lineHeight: 1.45, marginBottom: 12 }}>{glideNote}</div>
+      <div style={{ fontSize: 11.5, color: P.pewter, lineHeight: 1.45, marginBottom: 12 }}>{glideNote}{fl?.note ? <><br /><span style={{ color: P.amber }}>{fl.note}</span></> : null}</div>
 
       <button onClick={() => setChart((v) => !v)} style={{ ...ghost, width: "100%", marginBottom: 10 }}>{chart ? "Hide" : "View"} {fluid} PT chart</button>
       {chart && (
@@ -167,9 +169,9 @@ export function PTTool({ initialFluid }) {
 
       <div style={{ ...card, padding: 12, fontSize: 11, color: P.pewter, lineHeight: 1.5 }}>
         <div style={{ fontFamily: F, letterSpacing: 1, color: P.dim, fontSize: 10, marginBottom: 4 }}>DATA AND ACCURACY</div>
-        PT data: <a href={PT_SOURCE.url} target="_blank" rel="noreferrer" style={{ color: P.cyan }}>{PT_SOURCE.name}</a>. {PT_SOURCE.note} Checked against Honeywell's own R-448A chart (within 0.1°F). Between manufacturers' charts, differences of up to about half a degree are normal.
+        PT data for {fluid}: <a href={src.url} target="_blank" rel="noreferrer" style={{ color: P.cyan }}>{src.name}</a>. {src.note} {src.check} Between manufacturers' charts, differences of up to about half a degree are normal.
         {" "}Air pressure uses the US Standard Atmosphere, and real weather moves it by up to about half a psi. Elevation lookup: {ELEV_SOURCE}, used only when you tap the button.
-        {" "}Your gauge and probe are the biggest source of error. Target superheat and subcooling depend on the equipment, so this tool doesn't show targets: use the manufacturer's spec. Not every refrigerant is here. R-507A and R-407A aren't in the source chart, so they aren't included.
+        {" "}Your gauge and probe are the biggest source of error. Target superheat and subcooling depend on the equipment, so this tool doesn't show targets: use the manufacturer's spec. Not every refrigerant is here yet. Each one is only added when its data can be checked against a published chart.
       </div>
     </div>
   );

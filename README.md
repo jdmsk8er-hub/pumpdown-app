@@ -122,3 +122,13 @@ No database change. Upload the zip contents and Commit changes.
 
 ## v27: Owner dashboard email masking
 Emails on the owner dashboard are hidden by default (j***@g***). Tap **Show emails** at the top to reveal, **Hide emails** to cover again. It resets to hidden every time the page opens. This is a display mask for screen recording, not encryption. No SQL.
+
+## v28: 7 more refrigerants in Superheat & PT (18 total)
+Added R-407A, R-507A, R-454A, R-454C, R-744 (CO2), R-290 and R-600a. Every fluid now names its own published source on screen (`PT_SOURCES` in `src/ptdata.js`), with its cross-checks.
+- R-407A, R-507A: Arkema Forane thermodynamic tables (REFPROP 9.0), psia converted to psig. Match Arkema's psig charts within 0.1 psi.
+- R-454A, R-454C: Solstice Advanced Materials pressure-based charts converted to temperature rows. The lower temperature at a pressure is bubble, the higher is dew. Checked against National Refrigerants, Hudson and an independent REFPROP 10 sheet.
+- R-744: Carrier Transicold chart (every 2 F), checked against Hudson. Subcritical only (87.8 F critical point).
+- R-290, R-600a: Nu-Calgon EcoPure chart, checked against Hudson. The R-600a 125 F cell in the source is a misprint and is left out.
+- The chat calculator now uses the same table for all of them (old curve fits retired). CO2 above its critical point returns a clear error.
+- Data is built by `ptdata/gen2.py` and checked by `ptdata/validate2.py` (not shipped in the app zip). No SQL.
+

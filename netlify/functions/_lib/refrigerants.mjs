@@ -9,24 +9,26 @@
 // with NIST REFPROP v10.0, cross-checked against Honeywell and Chemours charts) now use THAT table, the same numbers the
 // Superheat & PT screen shows, so the chat and the screen always agree. The fits below are kept only for refrigerants the
 // table does not cover (R-507A, R-407A, R-290, R-744), and those answers carry an "estimate" warning.
-import { satTemp as ptSatTemp, satPsig as ptSatPsig, fluidById as ptFluid, PT_FLUIDS, P_STD } from "../../../src/pt.js";
+//
+// v28: R-407A, R-507A, R-290, R-744, R-600a, R-454A and R-454C were added to the verified table (each with its own published
+// source and cross-checks, see src/ptdata.js), so every fluid now routes through the table. The old curve fits below are
+// no longer used for any supported refrigerant.
+import { satTemp as ptSatTemp, satPsig as ptSatPsig, fluidById as ptFluid, range as ptRange, PT_FLUIDS, P_STD } from "../../../src/pt.js";
 
 const FLUIDS = {
   "R-22": { bubble: [12.51298, 3738.503, -37.622], dew: [12.51298, 3738.503, -37.622], glide: false, aliases: ["r22", "22"] },
   "R-134a": { bubble: [12.51736, 3810.970, -57.091], dew: [12.51736, 3810.970, -57.091], glide: false, aliases: ["r134a", "134a"] },
   "R-410A": { bubble: [13.13193, 3942.101, -21.128], dew: [13.13193, 3942.101, -21.128], glide: false, aliases: ["r410a", "410a"] },
   "R-404A": { bubble: [12.79096, 3904.291, -20.849], dew: [12.69883, 3814.319, -27.362], glide: true, aliases: ["r404a", "404a", "404"] },
-  "R-507A": { bubble: [12.79891, 3898.687, -21.275], dew: [12.76961, 3870.413, -23.031], glide: true, aliases: ["r507a", "507a", "507", "r507"] },
-  "R-407A": { bubble: [12.71322, 3781.872, -32.894], dew: [12.94673, 3892.033, -42.506], glide: true, aliases: ["r407a", "407a"] },
   "R-407C": { bubble: [12.64054, 3734.830, -37.852], dew: [12.89378, 3866.272, -46.875], glide: true, aliases: ["r407c", "407c"] },
   "R-448A": { bubble: [12.61688, 3695.173, -36.323], dew: [12.94126, 3919.772, -37.317], glide: true, aliases: ["r448a", "448a", "n40", "solstice n40"] },
   "R-449A": { bubble: [12.56100, 3656.546, -38.671], dew: [12.90513, 3897.986, -38.087], glide: true, aliases: ["r449a", "449a", "xp40", "opteon xp40"] },
-  "R-290": { bubble: [12.10355, 3641.595, -29.099], dew: [12.10355, 3641.595, -29.099], glide: false, aliases: ["r290", "290", "propane"] },
 };
 
 const ALIAS = {};
 Object.entries(FLUIDS).forEach(([k, v]) => { ALIAS[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = k; v.aliases.forEach((a) => (ALIAS[a.replace(/[^a-z0-9]/g, "")] = k)); });
 ALIAS["r744"] = "R-744"; ALIAS["744"] = "R-744"; ALIAS["co2"] = "R-744"; ALIAS["carbondioxide"] = "R-744";
+ALIAS["r507"] = "R-507A"; ALIAS["507"] = "R-507A"; ALIAS["propane"] = "R-290"; ALIAS["isobutane"] = "R-600a"; ALIAS["xl40"] = "R-454A"; ALIAS["opteonxl40"] = "R-454A"; ALIAS["solstice454a"] = "R-454A"; ALIAS["solstice454c"] = "R-454C";
 
 PT_FLUIDS.forEach((f) => { const k = f.id.toLowerCase().replace(/[^a-z0-9]/g, ""); ALIAS[k] = f.id; ALIAS[k.replace(/^r/, "")] = f.id; });
 ALIAS["n40"] = "R-448A"; ALIAS["solsticen40"] = "R-448A"; ALIAS["xp40"] = "R-449A"; ALIAS["opteonxp40"] = "R-449A"; ALIAS["xp44"] = "R-452A"; ALIAS["xp10"] = "R-513A"; ALIAS["xl41"] = "R-454B";
@@ -59,11 +61,10 @@ export function satPsia(fluid, tF, branch) {
   if (fluid === "R-744") {
     if (tF > CO2_CRIT_F) throw new Error("CO2 is above its critical point (" + CO2_CRIT_F.toFixed(1) + " F). There is no saturation pressure; a transcritical gas cooler has no sat temp.");
     if (tF < CO2_TRIPLE_F) throw new Error("Below CO2's triple point (" + CO2_TRIPLE_F + " F).");
-    return co2Psat(tF);
   }
   if (inTable(fluid)) {
     const p = ptSatPsig(fluid, branch === "bubble" ? "bub" : "dew", tF, 0);
-    if (p == null) throw new Error("Temperature is outside the " + fluid + " PT table (about -70 to 150 F).");
+    if (p == null) { const r = ptRange(fluid, "bub", 0); throw new Error("Temperature is outside the " + fluid + " PT table (" + Math.ceil(r.tMin) + " to " + Math.floor(r.tMax) + " F)."); }
     return p + P_STD;
   }
   const [A, B, C] = FLUIDS[fluid][branch];
@@ -75,10 +76,7 @@ export function satTempF(fluid, pAbs, branch) {
   if (!(pAbs > 0)) throw new Error("Absolute pressure must be above zero (check the gauge reading).");
   if (fluid === "R-744") {
     if (pAbs > co2Psat(CO2_CRIT_F)) throw new Error("Above CO2's critical pressure; no saturation temperature.");
-    let lo = CO2_TRIPLE_F, hi = CO2_CRIT_F;
-    if (pAbs < co2Psat(lo)) throw new Error("Below CO2's triple-point pressure.");
-    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (co2Psat(mid) < pAbs) lo = mid; else hi = mid; }
-    return (lo + hi) / 2;
+    if (pAbs < co2Psat(CO2_TRIPLE_F)) throw new Error("Below CO2's triple-point pressure.");
   }
   if (inTable(fluid)) {
     const t = ptSatTemp(fluid, branch === "bubble" ? "bub" : "dew", pAbs - P_STD, 0);
@@ -146,7 +144,7 @@ export function superheatTool(input) {
 
 export const CALC_TOOLS = [
   { name: "sat_temp", description: "Saturation temperature (F) for a refrigerant from a gauge pressure reading, corrected for the store's elevation. Blends return bubble (liquid) and dew (vapor) temps.",
-    input_schema: { type: "object", properties: { refrigerant: { type: "string", description: "e.g. R-404A, R-448A, R-449A, R-452A, R-454B, R-513A, R-507A, R-407A, R-407C, R-134a, R-22, R-410A, R-32, R-290, R-744" }, gauge_psi: { type: "number", description: "Gauge pressure in psig (negative for vacuum)" }, elevation_ft: { type: "number", description: "Elevation in feet; use the store's elevation if known" } }, required: ["refrigerant", "gauge_psi"] } },
+    input_schema: { type: "object", properties: { refrigerant: { type: "string", description: "e.g. R-404A, R-448A, R-449A, R-452A, R-454A, R-454B, R-454C, R-513A, R-507A, R-407A, R-407C, R-134a, R-22, R-410A, R-32, R-290, R-600a, R-744" }, gauge_psi: { type: "number", description: "Gauge pressure in psig (negative for vacuum)" }, elevation_ft: { type: "number", description: "Elevation in feet; use the store's elevation if known" } }, required: ["refrigerant", "gauge_psi"] } },
   { name: "sat_pressure", description: "The gauge pressure you should read at a given saturation temperature (F) for a refrigerant, corrected for elevation.",
     input_schema: { type: "object", properties: { refrigerant: { type: "string" }, temp_f: { type: "number" }, elevation_ft: { type: "number" } }, required: ["refrigerant", "temp_f"] } },
   { name: "superheat_subcool", description: "Calculate superheat (suction gauge + suction line temp) and/or subcooling (liquid gauge + liquid line temp), elevation-corrected. Use dew point for superheat and bubble point for subcooling automatically.",

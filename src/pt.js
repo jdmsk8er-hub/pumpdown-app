@@ -1,7 +1,7 @@
 // Pressure-temperature, superheat and subcool math. Data: ptdata.js (see its header for the source).
-import { PT_FLUIDS, PT_SOURCE } from "./ptdata.js";
+import { PT_FLUIDS, PT_SOURCE, PT_SOURCES } from "./ptdata.js";
 
-export { PT_FLUIDS, PT_SOURCE };
+export { PT_FLUIDS, PT_SOURCE, PT_SOURCES };
 export const P_STD = 14.696;           // psia at sea level (the basis of the published psig tables)
 export const INHG_PER_PSI = 2.03602;
 
@@ -10,6 +10,8 @@ export const atmPsia = (ft) => P_STD * Math.pow(1 - 6.8754e-6 * (Number(ft) || 0
 export const clampFt = (ft) => Math.max(-500, Math.min(15000, Number(ft) || 0));
 
 export const fluidById = (id) => PT_FLUIDS.find((f) => f.id === id) || null;
+// The published source for one fluid: { name, url, note, check }.
+export const sourceFor = (id) => PT_SOURCES[fluidById(id)?.src] || PT_SOURCE;
 // Match whatever the user typed on a case ("R448A", "r-404a", "404A", "R-448A (N40)") to a fluid in the table.
 export function matchFluid(text) {
   const s = String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -83,11 +85,13 @@ export function subcool({ fluid, psig, lineF, ft }) {
 // Rows for the on-screen chart. local=true: gauge psig as it reads at this elevation. local=false: sea-level psig as printed in charts.
 export function chartRows(id, ft, local = true, step = 5) {
   const f = fluidById(id); if (!f) return [];
-  const off = local ? atmPsia(ft) - P_STD : 0;
+  const el = local ? ft : 0;                       // sea-level psig as printed, or the gauge reading at this elevation
+  const t0 = Math.ceil(f.T[f.ext] / step - 1e-9) * step, t1 = Math.floor(f.T[f.T.length - 1] / step + 1e-9) * step;
   const rows = [];
-  for (let i = f.ext; i < f.T.length; i++) {
-    if ((f.T[i] % step) !== 0) continue;
-    rows.push({ t: f.T[i], bub: f.bub[i] - off, dew: f.dew[i] - off });
+  for (let t = t0; t <= t1 + 1e-9; t += step) {
+    const bub = satPsig(id, "bub", t, el), dew = satPsig(id, "dew", t, el);
+    if (bub == null || dew == null) continue;
+    rows.push({ t, bub, dew });
   }
   return rows;
 }
