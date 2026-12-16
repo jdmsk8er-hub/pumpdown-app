@@ -132,3 +132,8 @@ Added R-407A, R-507A, R-454A, R-454C, R-744 (CO2), R-290 and R-600a. Every fluid
 - The chat calculator now uses the same table for all of them (old curve fits retired). CO2 above its critical point returns a clear error.
 - Data is built by `ptdata/gen2.py` and checked by `ptdata/validate2.py` (not shipped in the app zip). No SQL.
 
+
+## v29
+- Owner dashboard: a count of 0 is no longer yellow. Zero payment problems / canceled / signed-up-no-card show green, other zero counts show neutral.
+- A $0 fixed-cost line (a free plan) is shown normally, and the "cost line is still $0" warning is removed.
+- No SQL.

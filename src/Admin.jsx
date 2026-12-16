@@ -13,6 +13,7 @@ const BUCKETS = {
   canceled:     { label: "Canceled",           color: P.crit },
   team:         { label: "Team member",        color: P.dim },
 };
+const ZERO_OK = ["nocard", "problem", "canceled"]; // zero of these is good news
 const TILES = ["paying", "trial", "promo", "nocard", "problem", "canceled"];
 const usd = (cents) => "$" + ((cents || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const micro = (m) => "$" + ((Number(m) || 0) / 1e6).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -98,7 +99,7 @@ function CostRow({ c, onSaved }) {
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderTop: `1px solid ${P.line}`, alignItems: "baseline" }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 13.5, color: P.frost }}>{c.name}</div>
-          <div style={{ fontSize: 11.5, color: c.amount_cents ? P.dim : P.amber }}>{usd(c.amount_cents)}/{c.period === "yearly" ? "year" : "month"}{c.period === "yearly" && c.amount_cents ? ` (${usd(mo)}/mo)` : ""}{c.note ? ` · ${c.note}` : ""}</div>
+          <div style={{ fontSize: 11.5, color: P.dim }}>{usd(c.amount_cents)}/{c.period === "yearly" ? "year" : "month"}{c.period === "yearly" && c.amount_cents ? ` (${usd(mo)}/mo)` : ""}{c.note ? ` · ${c.note}` : ""}</div>
         </div>
         <button onClick={() => setEdit(true)} style={{ background: "none", border: "none", color: P.cyan, fontFamily: F, fontSize: 13, cursor: "pointer", flexShrink: 0 }}>Edit</button>
       </div>
@@ -175,7 +176,7 @@ function Profit({ fin, stripe, aiMonth, reload }) {
       )}
 
       <div style={{ marginTop: 14, color: P.frost, fontWeight: 600, fontSize: 14 }}>Your fixed costs <span style={{ color: P.dim, fontWeight: 400, fontSize: 12 }}>· about {usd(Math.round(fixed))}/month</span></div>
-      <div style={{ fontSize: 11.5, color: P.pewter, margin: "2px 0 6px" }}>Things that keep the app running. Yearly items are split across 12 months. Fill in the $0 lines or delete them.</div>
+      <div style={{ fontSize: 11.5, color: P.pewter, margin: "2px 0 6px" }}>Things that keep the app running. Yearly items are split across 12 months. Free items can stay at $0.</div>
       {costs.map((c) => <CostRow key={c.id} c={c} onSaved={reload} />)}
       {adding && <CostRow c={{ id: null, name: "", amount_cents: 0, period: "monthly", note: "" }} onSaved={() => { setAdding(false); reload(); }} />}
       {!adding && <button onClick={() => setAdding(true)} style={{ marginTop: 8, background: "transparent", border: `1px dashed ${P.lineLt}`, color: P.cyan, borderRadius: 8, padding: "8px 12px", fontFamily: F, fontSize: 13, cursor: "pointer", width: "100%" }}>+ Add a cost</button>}
@@ -264,8 +265,6 @@ export default function Admin({ onBack }) {
   if ((ov.ending_soon || []).length > 0) attention.push({ text: `${ov.ending_soon.length} trial${ov.ending_soon.length > 1 ? "s" : ""} ending in the next 3 days.` });
   if (stripe?.error) attention.push({ bad: true, text: `Stripe numbers didn't load: ${stripe.error}` });
   if (mrr > 0 && aiMonth / 1e6 > (mrr / 100) * 0.4) attention.push({ text: `AI cost is ${Math.round((aiMonth / 1e6) / (mrr / 100) * 100)}% of monthly revenue this month. Worth a look.` });
-  const blanks = (fin?.costs || []).filter((c) => !c.amount_cents).length;
-  if (blanks > 0) attention.push({ text: `${blanks} cost line${blanks > 1 ? "s are" : " is"} still $0 in Profit and costs. Fill in or delete.` });
   if (!fin) attention.push({ text: "Profit and costs isn't on yet. Run the v14 SQL." });
   const funnelAll = (ov.funnel || []).filter((f) => f.site || f.app || f.signups).sort((a, b) => (b.signups - a.signups) || ((b.site + b.app) - (a.site + a.app)));
   const funnel = funnelAll.slice(0, 10);
@@ -281,11 +280,11 @@ export default function Admin({ onBack }) {
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
         {TILES.map((k) => {
-          const b = BUCKETS[k]; const on = filter === k;
+          const b = BUCKETS[k]; const on = filter === k; const n = counts[k] || 0; const numColor = n === 0 ? (ZERO_OK.includes(k) ? P.green : P.dim) : b.color;
           return (
             <button key={k} onClick={() => { setFilter(on ? "all" : k); setTimeout(() => document.getElementById("pd-userlist")?.scrollIntoView({ behavior: "smooth" }), 50); }}
               style={{ textAlign: "left", background: on ? P.panel2 : P.panel, border: `1px solid ${on ? b.color : P.line}`, borderRadius: 14, padding: "12px 14px", cursor: "pointer", fontFamily: F }}>
-              <div style={{ fontSize: 30, fontWeight: 700, color: b.color, lineHeight: 1.1 }}>{counts[k] || 0}</div>
+              <div style={{ fontSize: 30, fontWeight: 700, color: numColor, lineHeight: 1.1 }}>{n}</div>
               <div style={{ fontSize: 12.5, color: P.dim, marginTop: 2 }}>{b.label}</div>
               {k === "trial" && ov.trial_cancelling > 0 && <div style={{ fontSize: 11, color: P.amber, marginTop: 2 }}>{ov.trial_cancelling} set to cancel</div>}
               {k === "paying" && ov.paying_cancelling > 0 && <div style={{ fontSize: 11, color: P.amber, marginTop: 2 }}>{ov.paying_cancelling} set to cancel</div>}
