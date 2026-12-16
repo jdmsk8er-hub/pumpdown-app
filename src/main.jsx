@@ -7,6 +7,7 @@ import { myJoinRequest, billingCall } from "./db.js";
 import { JoinConsent, JoinWaiting } from "./JoinTeam.jsx";
 import { TermsGate } from "./TermsGate.jsx";
 import { TERMS_VERSION } from "./legal.js";
+import InstallPrompt from "./InstallPrompt.jsx";
 
 function Loading({ text = "LOADING…" }) {
   return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
@@ -201,8 +202,12 @@ function Root() {
       <BillingBar profile={profile} />
       <TrialBar profile={profile} />
       <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />
+      <InstallPrompt />
     </>
   );
 }
 
 createRoot(document.getElementById("root")).render(<Root />);
+
+// a tiny service worker (it caches nothing) so Android browsers treat Pumpdown as an installable app
+if ("serviceWorker" in navigator) { window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); }); }

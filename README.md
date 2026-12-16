@@ -91,3 +91,7 @@ Contractor shows $49.99, extra seat $4.99, AI top-up $4.99 (display only; the re
 
 ## v21 — new logo everywhere
 New pd mark and wordmark: favicon, home-screen icon (apple-touch-icon + manifest), sign-in screen, app header, and the logo banner on invite emails. Files are in `public/` (favicon.svg, favicon-32.png, apple-touch-icon.png, icon-192.png, icon-512.png, lockup.png, email-header.png). The invite email loads `https://app.pumpdownrefrigeration.net/email-header.png`. No SQL.
+
+## v22 — Install helper
+- `src/install.js` + `src/InstallPrompt.jsx`: on phones that haven't installed the app, a dismissible banner ("Put Pumpdown on your Home Screen"). Android gets a real Install button (beforeinstallprompt); iPhone gets a 3-step guide; Instagram/Facebook/TikTok in-app browsers are told to open the page in their browser first. Hidden for 14 days after "Not now", forever once installed. Menu → "Add to Home Screen" re-opens it.
+- `public/sw.js`: a do-nothing service worker (caches nothing) so Android treats the app as installable. `netlify.toml` serves it with no-cache. Registered in `src/main.jsx`.
