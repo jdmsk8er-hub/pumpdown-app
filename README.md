@@ -119,3 +119,6 @@ No database change. Upload the zip contents and Commit changes.
 - **Alarm decoder** (menu): Danfoss AK-CC55 codes from user guide BC364229688105en-010301 (2026.05), explained in plain English with common causes and what to check, plus general alarm types for any controller. Emerson and Carel codes are not included yet.
 - **Since your last visit** (location page): what changed since you last opened that location on this device (new reports, cases that got worse or better, new notes and photos). A visit ends after 30 quiet minutes. The timestamp is kept on the device only.
 - **Service summary** (location and case pages): copy, share or email a plain-text summary with your own "what I did" line.
+
+## v27: Owner dashboard email masking
+Emails on the owner dashboard are hidden by default (j***@g***). Tap **Show emails** at the top to reveal, **Hide emails** to cover again. It resets to hidden every time the page opens. This is a display mask for screen recording, not encryption. No SQL.

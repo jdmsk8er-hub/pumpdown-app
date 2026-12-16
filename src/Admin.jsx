@@ -25,6 +25,15 @@ const ago = (x) => {
   return `${Math.floor(m / 1440)}d ago`;
 };
 
+// Display-only mask for the owner dashboard (so the page can be screen-recorded). Not encryption: the data underneath is unchanged.
+export const maskEmail = (e) => {
+  const s = String(e || "");
+  const at = s.indexOf("@");
+  if (at < 1) return s ? s[0] + "***" : "";
+  return s[0] + "***@" + (s[at + 1] || "") + "***";
+};
+const maskText = (t) => String(t || "").replace(/[^\s@]+@[^\s@]+/g, (m) => maskEmail(m));
+
 function Card({ title, children, right }) {
   return (
     <div style={{ background: P.panel, border: `1px solid ${P.line}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
@@ -190,6 +199,9 @@ export default function Admin({ onBack }) {
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
+  const [showEmails, setShowEmails] = useState(false); // masked by default; resets on every visit
+  const em = (x) => (showEmails ? String(x || "") : maskEmail(x));
+  const tx = (x) => (showEmails ? String(x || "") : maskText(x));
   const [busy, setBusy] = useState(false);
   const [fin, setFin] = useState(null);
   const [stripe, setStripe] = useState(undefined);
@@ -227,7 +239,10 @@ export default function Admin({ onBack }) {
   const head = (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
       <button onClick={onBack} style={btn}>← Back to app</button>
-      <button onClick={load} disabled={busy} style={btn}>{busy ? "Loading…" : "Refresh"}</button>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button onClick={() => setShowEmails((v) => !v)} aria-pressed={showEmails} data-testid="email-toggle" style={btn}>{showEmails ? "Hide emails" : "Show emails"}</button>
+        <button onClick={load} disabled={busy} style={btn}>{busy ? "Loading…" : "Refresh"}</button>
+      </div>
     </div>
   );
 
@@ -298,7 +313,7 @@ export default function Admin({ onBack }) {
         <Card title="Trials ending in the next 3 days">
           {ov.ending_soon.map((e, i) => (
             <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, padding: "5px 0", borderTop: i ? `1px solid ${P.line}` : "none" }}>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginRight: 8 }}>{e.email}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginRight: 8 }}>{em(e.email)}</span>
               <span style={{ color: e.cancelling ? P.amber : P.cyan, whiteSpace: "nowrap" }}>{dshort(e.ends)}{e.cancelling ? " · set to cancel" : ""}</span>
             </div>
           ))}
@@ -355,11 +370,11 @@ export default function Admin({ onBack }) {
           return (
             <div key={u.user_id} style={{ borderTop: `1px solid ${P.line}`, padding: "9px 0" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
-                <div style={{ fontSize: 14, color: P.frost, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.email}</div>
+                <div style={{ fontSize: 14, color: P.frost, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{em(u.email)}</div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: b.color, whiteSpace: "nowrap" }}>{b.label}</div>
               </div>
               <div style={{ fontSize: 12, color: P.dim, marginTop: 2, lineHeight: 1.5 }}>
-                {u.username}{u.plan ? ` · ${u.plan}` : ""}{u.seats ? ` +${u.seats} seat${u.seats > 1 ? "s" : ""}` : ""}{u.team_of ? ` · on ${u.team_of}'s team` : ""} · from {u.src} · joined {dshort(u.created_at)} · seen {ago(u.last_seen)}
+                {tx(u.username)}{u.plan ? ` · ${u.plan}` : ""}{u.seats ? ` +${u.seats} seat${u.seats > 1 ? "s" : ""}` : ""}{u.team_of ? ` · on ${tx(u.team_of)}'s team` : ""} · from {u.src} · joined {dshort(u.created_at)} · seen {ago(u.last_seen)}
                 {when ? ` · ${when}` : ""}{Number(u.ai_month_micro) > 0 ? ` · AI ${micro(u.ai_month_micro)}` : ""}
               </div>
             </div>
