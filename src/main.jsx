@@ -8,6 +8,8 @@ import { JoinConsent, JoinWaiting } from "./JoinTeam.jsx";
 import { TermsGate } from "./TermsGate.jsx";
 import { TERMS_VERSION } from "./legal.js";
 import InstallPrompt from "./InstallPrompt.jsx";
+import Admin from "./Admin.jsx";
+import { logAppVisit } from "./track.js";
 
 function Loading({ text = "LOADING…" }) {
   return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
@@ -39,6 +41,9 @@ function BillingBar({ profile }) {
 
 function Root() {
   const [session, setSession] = useState(undefined); // undefined = still checking
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => { const h = () => setHash(window.location.hash); window.addEventListener("hashchange", h); return () => window.removeEventListener("hashchange", h); }, []);
+  useEffect(() => { logAppVisit(supabase); }, []);
   const [profile, setProfile] = useState(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
@@ -194,6 +199,7 @@ function Root() {
   if (!profile.parent_id && (!profile.plan || profile.subscription_status === "incomplete")) {
     return <>{notice && <div onClick={() => setNotice("")} style={{ background: "#1B1238", color: P.cyan, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px", cursor: "pointer" }}>{notice}</div>}<PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} /></>;
   }
+  if (hash === "#admin") return <Admin onBack={() => { window.location.hash = ""; }} />;
   return (
     <>
       {inviteMsg && <div style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}

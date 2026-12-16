@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getSrc } from "./track.js";
 import { supabase } from "./supabase.js";
 import { P, F, FB, card, inp, lbl, primary, DotWave } from "./App.jsx";
 import { PLANS } from "./plans.js";
@@ -64,7 +65,7 @@ export function AuthScreen() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: invite ? { username: name, invite, terms: TERMS_VERSION } : { username: name, terms: TERMS_VERSION }, emailRedirectTo: window.location.origin },
+          options: { data: { ...(invite ? { username: name, invite, terms: TERMS_VERSION } : { username: name, terms: TERMS_VERSION }), ...(getSrc() ? { src: getSrc() } : {}) }, emailRedirectTo: window.location.origin },
         });
         if (error) throw error;
         // With email confirmation on, there is no session yet.

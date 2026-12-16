@@ -95,3 +95,9 @@ New pd mark and wordmark: favicon, home-screen icon (apple-touch-icon + manifest
 ## v22 — Install helper
 - `src/install.js` + `src/InstallPrompt.jsx`: on phones that haven't installed the app, a dismissible banner ("Put Pumpdown on your Home Screen"). Android gets a real Install button (beforeinstallprompt); iPhone gets a 3-step guide; Instagram/Facebook/TikTok in-app browsers are told to open the page in their browser first. Hidden for 14 days after "Not now", forever once installed. Menu → "Add to Home Screen" re-opens it.
 - `public/sw.js`: a do-nothing service worker (caches nothing) so Android treats the app as installable. `netlify.toml` serves it with no-cache. Registered in `src/main.jsx`.
+
+## v23 — Owner dashboard + link-source tracking
+- Run `pumpdown-migration-v13.sql` first (adds `admins`, `site_visits`, `is_admin()`, `admin_overview()`, `admin_users()`, `log_visit()`; the last line makes the owner). Safe to re-run.
+- `src/Admin.jsx`: owner-only screen. Menu → "Owner dashboard", or open `/#admin`. Buckets: Paying, Card trial, Promo code, Signed up (no card), Payment problem, Canceled, Team member. Money estimates, AI cost, trials ending in 3 days, signups per day, and a source table (site visits → app visits → signups → card → promo → paying).
+- `src/track.js`: remembers `?src=` (e.g. `?src=tiktok`), sends it with sign-up as user metadata, and counts one app visit per browser session. The website (v6) does the same and passes `src` on to the app links.
+- `public/privacy.html`: one line added about source tracking.
