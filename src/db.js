@@ -70,8 +70,10 @@ export async function loadHistory(ids) {
   const out = Object.fromEntries(ids.map((i) => [i, []]));
   if (!ids.length) return out;
   const since = new Date(Date.now() - 90 * 86400000).toISOString();
-  const rows = await fetchAll(() => supabase.from("readings").select("case_id,recorded_at,temp_f").in("case_id", ids).gte("recorded_at", since).order("id"));
-  rows.forEach((p) => out[p.case_id].push({ t: new Date(p.recorded_at).getTime(), temp: Number(p.temp_f) }));
+  let rows;
+  try { rows = await fetchAll(() => supabase.from("readings").select("case_id,recorded_at,temp_f,target_f,defrost,alarm").in("case_id", ids).gte("recorded_at", since).order("id")); }
+  catch (e) { rows = await fetchAll(() => supabase.from("readings").select("case_id,recorded_at,temp_f").in("case_id", ids).gte("recorded_at", since).order("id")); }
+  rows.forEach((p) => out[p.case_id].push({ t: new Date(p.recorded_at).getTime(), temp: Number(p.temp_f), target: p.target_f != null ? Number(p.target_f) : undefined, def: p.defrost === true, alarm: p.alarm === true }));
   Object.values(out).forEach((l) => l.sort((p, q) => p.t - q.t));
   return out;
 }
@@ -147,9 +149,12 @@ export async function importReadings(storeId, rows, info = {}) {
   const caseId = {};
   cases.forEach((x) => { caseId[`${x.rack_id}|${x.code}`] = x.id; });
 
-  const { error: e3 } = await supabase.from("readings").insert(
-    list.map((r) => ({ case_id: caseId[`${rackId[r.group]}|${r.id}`], temp_f: r.cur, target_f: r.target, recorded_at: recordedAt }))
-  );
+  const plain = list.map((r) => ({ case_id: caseId[`${rackId[r.group]}|${r.id}`], temp_f: r.cur, target_f: r.target, recorded_at: recordedAt }));
+  // v25 also keeps the controller's defrost / alarm flags per reading, so a warm reading taken in defrost never counts against a case.
+  // If the v15 SQL hasn't been run yet, fall back to the plain insert so imports keep working.
+  const flagged = plain.map((row, i) => ({ ...row, defrost: list[i].defrost === "On" ? true : list[i].defrost === "Off" ? false : null, alarm: typeof list[i].alarm === "boolean" ? list[i].alarm : null }));
+  let { error: e3 } = await supabase.from("readings").insert(flagged);
+  if (e3 && /defrost|alarm|column|schema cache/i.test(e3.message || "")) ({ error: e3 } = await supabase.from("readings").insert(plain));
   if (e3) throw e3;
 
   // Each report is a fresh snapshot: close out old active alarms, raise the current ones.

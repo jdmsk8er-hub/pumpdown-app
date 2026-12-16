@@ -4,6 +4,7 @@ import { updateRack, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, load
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL, SEAT_PRICE, TOPUP_PRICE, TOPUP_ANSWERS } from "./plans.js";
 import { CONTACT_EMAIL } from "./legal.js";
 import { installAvailable, openInstallHelp } from "./install.js";
+import { analyzeCase, groupFindings, checksFor } from "./analyze.js";
 import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
@@ -46,11 +47,23 @@ const CONTROLLERS = CONTROLLER_GROUPS.flatMap(g=>g[1]);
 const RANGES = { Day:1, Week:7, Month:30 };
 const SUGGEST = ["What's my priority today?","What changed overnight?","Which cases are starting to drift?"];
 
+// Account-wide read of every case: uses each case's history when it has been loaded, and plain status when it hasn't.
+const tierCol = t => t==="sustained"?P.crit : (t==="new"||t==="persisting")?P.amber : t==="intermittent"?P.violet : t==="recovered"?P.cyan : P.green;
+function buildAnalysis(stores, histories){
+  const byDb={}, groups={}; const now=Date.now();
+  stores.forEach(s=>(s.racks||[]).forEach(r=>{
+    const g=groupFindings(r); groups[r.dbId]=g;
+    r.cases.forEach(c=>{ const a=analyzeCase({ hist:histories[c.dbId], target:c.target, status:c.status, now }); a.group=g.byCase[c.id]||null; a.checks=checksFor(a,a.group); byDb[c.dbId]=a; });
+  }));
+  return { byDb, groups };
+}
+
 // ── The assistant's brain: reads live state, answers in plain English, can deep-link ─────────
-function brain(qRaw, stores, alarms, msgs){
+function brain(qRaw, stores, alarms, msgs, AN){
   const q=(qRaw||"").toLowerCase();
   const bad=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") bad.push({s,r,c}); })));
-  bad.sort((a,b)=>(a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1));
+  const pr=x=>(AN?.byDb?.[x.c.dbId]?.score ?? (x.c.status==="crit"?50:25));
+  bad.sort((a,b)=>pr(b)-pr(a));
   const node=x=>({screen:"case",storeId:x.s.id,rackId:x.r.id,caseId:x.c.id});
 
   const idm=q.match(/\b([a-z]\d{1,2}[a-z]?)\b/);
@@ -59,14 +72,19 @@ function brain(qRaw, stores, alarms, msgs){
     if(f){
       if(q.includes("part")){ const p=f.c.parts||{}; const lines=PCATS.map(([k,L])=>(p[k]&&p[k].length)?`${L}: ${p[k].map(x=>`${x.qty}× ${x.spec}`).join(", ")}`:null).filter(Boolean);
         return { text:`${f.c.id} ${f.c.name} — parts on file:\n${lines.length?lines.join("\n"):"none logged yet."}`, action:{label:`Open ${f.c.id}`, node:node(f)} }; }
-      return { text:`${f.c.id} ${f.c.name} at ${f.s.name} is ${f.c.status.toUpperCase()} — ${f.c.cur}° vs ${f.c.target}° target.\n\nLikely cause: ${f.c.remark}`, action:{label:`Open ${f.c.id}`, node:node(f)} };
+      const an=AN?.byDb?.[f.c.dbId];
+      const read=an&&an.loaded ? `${an.headline}${an.notes.length?"\n"+an.notes.join("\n"):""}${an.checks.length?"\n\nThings to check:\n"+an.checks.map((x,i)=>`${i+1}) ${x}`).join("\n"):""}` : `Likely cause: ${f.c.remark}`;
+      return { text:`${f.c.id} ${f.c.name} at ${f.s.name} is ${f.c.status.toUpperCase()} — ${f.c.cur}° vs ${f.c.target}° target.\n\n${read}`, action:{label:`Open ${f.c.id}`, node:node(f)} };
     }
   }
   if(q.includes("priorit")||q.includes("run order")||q.includes("first")||q.includes("today")||q.includes("what should")||q.includes("worst")){
     if(!bad.length) return { text:"You're clear — every case across your locations is in range. Quiet morning." };
-    const lines=bad.map((x,i)=>`${i+1}. ${x.c.id} ${x.c.name} — ${x.s.name} · Rack ${x.r.id} (${x.c.cur}°, ${x.c.status})`);
-    return { text:`Run order, worst first:\n${lines.join("\n")}\n\nStart with ${bad[0].c.id}: ${bad[0].c.remark}`, action:{label:`Open ${bad[0].c.id}`, node:node(bad[0])} };
+    const lines=bad.map((x,i)=>`${i+1}. ${x.c.id} ${x.c.name} — ${x.s.name} · Rack ${x.r.id} (${x.c.cur}°, ${(AN?.byDb?.[x.c.dbId]?.label||x.c.status).toLowerCase()})`);
+    return { text:`Run order, worst first:\n${lines.join("\n")}\n\nStart with ${bad[0].c.id}: ${AN?.byDb?.[bad[0].c.dbId]?.loaded?AN.byDb[bad[0].c.dbId].headline:bad[0].c.remark}`, action:{label:`Open ${bad[0].c.id}`, node:node(bad[0])} };
   }
+  if(q.includes("drift")){ const dr=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ const a=AN?.byDb?.[c.dbId]; if(a?.drifting) dr.push({s,r,c,a}); })));
+    if(!dr.length) return { text:"Nothing is drifting that I can see. I can only check cases whose history is loaded: the ones out of range, plus any rack you've opened." };
+    return { text:`Drifting up but still in range:\n${dr.slice(0,8).map(x=>`• ${x.c.id} ${x.c.name} (${x.s.name}): about +${x.a.slope}°/day, now ${x.c.cur}°`).join("\n")}`, action:{label:`Open ${dr[0].c.id}`, node:node(dr[0])} }; }
   if(q.includes("overnight")||q.includes("chang")||q.includes("away")||q.includes("night")){
     const act=alarms.filter(a=>a.state==="active");
     return { text:`Overnight: ${act.length} active alarm(s), ${alarms.filter(a=>a.state==="cleared").length} cleared, ${msgs.filter(m=>!m.ack).length} new note(s) from your team.\n${act.map(a=>`• ${a.store}: ${a.text}`).join("\n")}` };
@@ -86,7 +104,7 @@ const f1 = n => (Number.isFinite(+n) ? Math.round(+n*10)/10 : "?");
 function caseLine(c, full){
   return `${c.id} ${c.name}: ${f1(c.cur)}F, setpoint ${f1(c.target)}F, ${c.status}${c.defrost==="On"?", IN DEFROST":""}${c.refrig?`, ${c.refrig}`:""}${c.ctrlModel?`, ctrl ${c.ctrlModel}`:""}${full&&c.model?`, model ${c.model}`:""}${full&&c.serial?`, serial ${c.serial}`:""}${full&&c.pmDate&&c.pmDate!=="—"?`, last PM ${c.pmDate}`:""}`;
 }
-function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf, myId }){
+function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf, myId, an }){
   const L=[`Today is ${new Date().toISOString().slice(0,10)}. Readings come from imported controller reports, not a live feed. Pressures reported by controllers are usually psi gauge, but confirm with the tech when it matters.`];
   if(node.screen==="case"&&aCase) L.push(`The tech is looking at case ${aCase.id} in rack ${aRack?.id} at ${aStore?.name}.`);
   else if(node.screen==="rack"&&aRack) L.push(`The tech is looking at rack ${aRack.id} at ${aStore?.name}.`);
@@ -100,7 +118,11 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
       const refs=r.refrigerant||[...new Set(r.cases.map(c=>c.refrig).filter(Boolean))].join("/")||"refrigerant unknown";
       const bad=r.cases.filter(c=>c.status!=="ok");
       L.push(`  Rack ${r.id}: ${refs}; suction ${r.suction??"?"}; condenser ${r.condenser??"?"}; ${r.cases.length} cases, ${bad.filter(c=>c.status==="crit").length} critical, ${bad.filter(c=>c.status==="warn").length} warning`);
-      bad.sort((p,q)=>(p.status==="crit"?0:1)-(q.status==="crit"?0:1)).forEach(c=>{ if(shown<14){ shown++; L.push(`    ${caseLine(c,false)}${c.remark&&!String(c.remark).startsWith("No analysis")?` [${c.remark}]`:""}`); } });
+      const gg=an?.groups?.[r.dbId];
+      if(gg?.rackWide) L.push(`    RACK-WIDE: ${gg.rackWide.out} of ${gg.rackWide.total} cases on this rack are out at once, so suspect the rack (suction, compressors, condenser, charge) before individual cases.`);
+      (gg?.circuits||[]).forEach(ci=>L.push(`    CIRCUIT-WIDE: all ${ci.ids.length} cases on system ${ci.sys} (${ci.ids.join(", ")}) are out together, so suspect what they share (liquid solenoid, TXV/EPR, suction, defrost).`));
+      const sc=c=>an?.byDb?.[c.dbId]?.score ?? (c.status==="crit"?50:25);
+      bad.sort((p,q)=>sc(q)-sc(p)).forEach(c=>{ if(shown<14){ shown++; const a=an?.byDb?.[c.dbId]; L.push(`    ${caseLine(c,false)}${a?.loaded?` [READ ${a.label}: ${a.headline}${a.notes.length?" "+a.notes.join(" "):""}]`:(c.remark&&!String(c.remark).startsWith("No analysis")?` [${c.remark}]`:"")}`); } });
     });
     (s.rtus||[]).forEach(u=>{ if(u.status&&u.status!=="ok") L.push(`  RTU ${u.id} ${u.type||""}: ${u.status}${u.note?` - ${u.note}`:""}`); });
   });
@@ -112,7 +134,11 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
     const h=hist(aCase); const now=Date.now(); const day=h.filter(p=>p.t>=now-864e5), wk=h.filter(p=>p.t>=now-7*864e5);
     const st=l=>l.length?`min ${f1(Math.min(...l.map(p=>p.temp)))}F, max ${f1(Math.max(...l.map(p=>p.temp)))}F, avg ${f1(l.reduce((a,p)=>a+p.temp,0)/l.length)}F (${l.length} readings)`:"no readings";
     L.push(`FOCUS CASE ${aCase.id} history: last 24h ${st(day)}; last 7 days ${st(wk)}.`);
+    const an2=an?.byDb?.[aCase.dbId];
+    if(an2?.loaded) L.push(`APP'S READ OF THIS CASE (rule-based, from its readings): ${an2.label}. ${an2.headline} ${an2.notes.join(" ")} Suggested checks: ${an2.checks.join(" | ")||"none"}`);
   }
+  const dr=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ const a=an?.byDb?.[c.dbId]; if(a?.drifting) dr.push(`${c.id} ${c.name} at ${s.name}: in range but drifting up ~${a.slope}F/day`); })));
+  if(dr.length) L.push(`\nWATCH LIST (computed by the app, only for cases whose history is loaded): ${dr.slice(0,8).join("; ")}`);
   const act=alarms.filter(a=>a.state==="active").slice(0,25);
   L.push(`\nACTIVE ALARMS: ${act.length?act.map(a=>`${a.store} - ${a.text}`).join("; "):"none"}`);
   let out=L.join("\n"); if(out.length>12500) out=out.slice(0,12500)+"\n(snapshot truncated)";
@@ -280,6 +306,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
   useEffect(()=>{ setUnitTab(node.tab==="updates"?"updates":"overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
 
   const historyFor = c => histories[c.dbId]||[];
+  const AN = useMemo(()=>buildAnalysis(stores,histories),[stores,histories]);
+  const anOf = c => AN.byDb[c.dbId];
+  const prioOf = c => anOf(c)?.score ?? (c.status==="crit"?50:25);
   const caseData = useMemo(()=>{
     if(node.screen!=="case"||!aCase) return [];
     const cutoff=Date.now()-RANGES[range]*DAY;
@@ -300,7 +329,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     try{
       const { data:{ session } }=await supabase.auth.getSession();
       const res=await fetch("/api/ask",{ method:"POST", headers:{ "Content-Type":"application/json", Authorization:`Bearer ${session?.access_token||""}` },
-        body:JSON.stringify({ messages:[...history,{role:"user",content:text}], context:buildContext({ stores, alarms, node, aStore, aRack, aCase, hist:historyFor, nameOf, myId:profile?.id }) }) });
+        body:JSON.stringify({ messages:[...history,{role:"user",content:text}], context:buildContext({ stores, alarms, node, aStore, aRack, aCase, hist:historyFor, nameOf, myId:profile?.id, an:AN }) }) });
       let j=null; try{ j=await res.json(); }catch(e){}
       if(res.ok&&j?.text){ setChat(c=>[...c,{ role:"ai", real:true, text:j.text, action }]); if(j.status) setAiStatus(j.status); }
       else if(res.status===429){ setChat(c=>[...c,{ role:"ai", text:limitMessage(j?.reason,j?.status) }]); if(j?.status) setAiStatus(j.status); }
@@ -308,7 +337,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       else if(j?.reason==="busy"||j?.reason==="too_long"){ setChat(c=>[...c,{ role:"ai", text:j.error }]); }
       else throw new Error(j?.reason||"offline");
     }catch(e){
-      const a=brain(text,stores,alarms,msgs);
+      const a=brain(text,stores,alarms,msgs,AN);
       setChat(c=>[...c,{ role:"ai", ...a, text:`The full AI assistant isn't available right now, so this is a basic answer from your data.\n\n${a.text}`, action:a.action||action }]);
     }
     setThinking(false);
@@ -320,6 +349,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   useEffect(()=>{ reload(); },[profile?.id]);
   useEffect(()=>{ if(aiOpen) loadAiStatus().then(setAiStatus).catch(()=>{}); },[aiOpen]);
   useEffect(()=>{ if(node.screen!=="case"||!aRack) return; const ids=aRack.cases.map(c=>c.dbId).filter(id=>!(id in histories)); if(!ids.length) return; let live=true; loadHistory(ids).then(h=>{ if(live) setHistories(p=>({...p,...h})); }).catch(()=>{}); return ()=>{ live=false; }; },[node.screen,node.storeId,node.rackId,stores]);
+  useEffect(()=>{ if(node.screen!=="home"&&node.screen!=="issues") return; const src=node.screen==="home"?stores:stores.filter(s=>s.id===node.storeId); const ids=[]; src.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok"&&!(c.dbId in histories)) ids.push(c.dbId); }))); if(!ids.length) return; let live=true; (async()=>{ for(let i=0;i<Math.min(ids.length,120);i+=30){ try{ const h=await loadHistory(ids.slice(i,i+30)); if(live) setHistories(p=>({...p,...h})); }catch(e){ break; } } })(); return ()=>{ live=false; }; },[node.screen,node.storeId,stores]);
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
   useEffect(()=>{ setRackEdit(false); },[node.screen,node.storeId,node.rackId]);
@@ -368,7 +398,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
 
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
-  const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>((a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1))||((b.c.cur-b.c.target)-(a.c.cur-a.c.target))); };
+  const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>(prioOf(b.c)-prioOf(a.c))||((b.c.cur-b.c.target)-(a.c.cur-a.c.target))); };
   const storePriority = s => { const f=flags(s); return f.crit?0:f.warn?1:s.overnight?2:3; };
   const fmtX=t=>{ const d=new Date(t); return range==="Day"?`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`:range==="Week"?["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()]:`${d.getMonth()+1}/${d.getDate()}`; };
 
@@ -398,9 +428,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Home = () => {
     const sorted=[...stores].sort((a,b)=>storePriority(a)-storePriority(b));
     const bad=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") bad.push({s,r,c}); })));
-    bad.sort((a,b)=>(a.c.status==="crit"?0:1)-(b.c.status==="crit"?0:1));
+    bad.sort((a,b)=>(prioOf(b.c)-prioOf(a.c))||((b.c.cur-b.c.target)-(a.c.cur-a.c.target)));
     const hr=new Date().getHours(); const part=hr<12?"morning":hr<18?"afternoon":"evening";
     const storesHit=new Set(bad.map(x=>x.s.id)).size; const top=bad[0];
+    const topA=top?anOf(top.c):null; const rackAlerts=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>{ const g=AN.groups[r.dbId]; if(g?.rackWide) rackAlerts.push({s,r,g:g.rackWide}); }));
     return (
       <Wrap>
         {/* Pumpdown morning briefing */}
@@ -414,9 +445,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {stores.length===0
               ? <>Welcome to Pumpdown. Add your first location and import a report from its controller. I'll start watching your cases and tell you what needs attention.</>
               : bad.length
-              ? <>{storesHit} of your {stores.length} locations need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {top.c.cur}° vs {top.c.target}° setpoint.</>
+              ? <>{storesHit} of your {stores.length} locations need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {top.c.cur}° vs {top.c.target}° setpoint.{topA?.loaded?` ${topA.headline}`:""}</>
               : <>All quiet — every case across your {stores.length} locations is in range. I'll ping you the moment that changes.</>}
           </div>
+          {rackAlerts.slice(0,2).map(x=>(
+            <div key={x.s.id+x.r.id} onClick={()=>go({screen:"rack",storeId:x.s.id,rackId:x.r.id})} className="glow" style={{ marginTop:10, padding:"9px 12px", background:P.amber+"14", border:`1px solid ${P.amber}66`, borderRadius:RB, fontSize:12.5, color:P.txt, lineHeight:1.45, cursor:"pointer" }}>
+              <b style={{ color:P.amber }}>Rack {x.r.id} at {x.s.name}:</b> {x.g.out} of {x.g.total} cases are out at once. Check the rack first (suction, compressors, condenser, charge) before chasing single cases. ›
+            </div>))}
           {bad.length>0 && <div style={{ marginTop:12 }}>
             <div style={{ fontFamily:F, fontSize:10.5, letterSpacing:1.5, color:P.dim, marginBottom:7 }}>RUN ORDER</div>
             {bad.slice(0,3).map((x,i)=>(
@@ -424,6 +459,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 <span style={{ fontFamily:FM, color:P.dim, fontSize:12 }}>{i+1}</span><Dot s={x.c.status}/>
                 <span style={{ fontFamily:F, color:P.frost, fontSize:13.5 }}>{x.c.id} {x.c.name}</span>
                 <span style={{ fontFamily:FM, color:sCol(x.c.status), fontSize:12.5 }}>{x.c.cur}°</span>
+                {anOf(x.c)?.loaded && <span style={{ fontSize:9.5, letterSpacing:.8, fontFamily:F, fontWeight:600, color:tierCol(anOf(x.c).tier), border:`1px solid ${tierCol(anOf(x.c).tier)}66`, borderRadius:4, padding:"1px 5px" }}>{anOf(x.c).label}</span>}
                 <span style={{ fontSize:11.5, color:P.dim }}>· {x.s.name}</span><div style={{ flex:1 }}/><span style={{ color:P.dim }}>›</span>
               </div>
             ))}
@@ -604,7 +640,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const row=({rack,c})=>(
       <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"11px 13px", marginBottom:8, borderLeft:`3px solid ${sCol(c.status)}`, cursor:"pointer" }}>
         <Dot s={c.status}/>
-        <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{Math.round((c.cur-c.target)*10)/10}° from target</div></div>
+        <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{Math.round((c.cur-c.target)*10)/10}° from target{anOf(c)?.loaded?` · ${anOf(c).label.toLowerCase()}`:""}</div></div>
         <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{c.cur}°</div><div style={{ fontSize:10.5, color:P.dim, fontFamily:FM }}>target {c.target}°</div></div>
         <span style={{ color:P.dim }}>›</span>
       </div>);
@@ -1023,11 +1059,19 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
             <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tg+2}°)</span><span><span style={{ color:P.crit }}>■</span> critical (over {tg+6}°)</span></div>
           </div>
+          {(()=>{ const a=anOf(aCase); const old=aCase.remark&&!String(aCase.remark).startsWith("No analysis")?aCase.remark:""; return (
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>
-            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:5 }}><AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.pink }}>Pumpdown · likely cause</span></div>
-            <div style={{ fontSize:13, color:P.txt, lineHeight:1.55 }}>{aCase.remark}</div>
+            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}><AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.pink }}>Pumpdown · what the readings say</span>
+              {a?.loaded && <span style={{ marginLeft:"auto", fontSize:10, letterSpacing:.9, fontFamily:F, fontWeight:700, color:tierCol(a.tier), border:`1px solid ${tierCol(a.tier)}66`, borderRadius:4, padding:"1px 6px" }}>{a.label}</span>}</div>
+            {!a?.loaded ? <div style={{ fontSize:13, color:P.dim }}>History isn't loaded yet.</div> : <>
+              <div style={{ fontSize:13, color:P.txt, lineHeight:1.55 }}>{a.headline}</div>
+              {a.notes.map((n,i)=><div key={i} style={{ fontSize:12.5, color:P.txt, lineHeight:1.5, marginTop:6 }}>• {n}</div>)}
+              {a.checks.length>0 && <div style={{ marginTop:10 }}><div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:4 }}>THINGS TO CHECK · general guidance, you make the call</div>{a.checks.map((x,i)=><div key={i} style={{ fontSize:12.5, color:P.txt, lineHeight:1.5, marginBottom:3 }}>{i+1}) {x}</div>)}</div>}
+              {a.n>0 && <div style={{ fontSize:10.5, color:P.pewter, marginTop:8 }}>Based on {a.n} report{a.n===1?"":"s"} in the last 30 days. Readings taken during defrost aren't counted.</div>}
+            </>}
+            {old && <div style={{ fontSize:12, color:P.dim, marginTop:8 }}>Earlier note: {old}</div>}
             <button onClick={()=>askCase(aCase.id)} style={{ ...seg(false), marginTop:10 }}>Ask Pumpdown about this case</button>
-          </div>
+          </div>); })()}
           <div style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderLeft:`3px solid ${P.green}`, borderRadius:R, padding:"11px 15px", marginBottom:16 }}>
             <div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:3 }}>CASE SUMMARY</div>
             <div style={{ fontSize:13.5, color:P.frost, lineHeight:1.5 }}>{aCase.summary}</div>

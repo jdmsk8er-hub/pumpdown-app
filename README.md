@@ -106,3 +106,8 @@ New pd mark and wordmark: favicon, home-screen icon (apple-touch-icon + manifest
 - Run `pumpdown-migration-v14.sql` first (needs v13): `owner_costs`, `owner_prefs`, `admin_finance()`, `admin_cost_save()`, `admin_cost_delete()`, `admin_set_tax_pct()`. Owner-only; safe to re-run.
 - `netlify/functions/admin-stripe.mjs` (`POST /api/admin-stripe`): read-only. Checks the caller is signed in AND on the owner list, then reads Stripe balance transactions + balance (sales, refunds, fees, net for this and last month, Denver time). Uses the existing `STRIPE_SECRET_KEY`; nothing new to set in Netlify.
 - Dashboard: "Needs attention", one-tap shortcuts (Stripe, Mercury, Claude console, Supabase, Netlify, GitHub, Resend, Bitwarden, CO SOS), "Profit and costs" (editable fixed costs incl. yearly, AI cost, profit before income tax, optional set-aside %).
+
+## v25: smart case analysis (no AI cost)
+Run `pumpdown-migration-v15.sql` first (adds `defrost` and `alarm` columns to `readings`; safe to re-run), then upload.
+`src/analyze.js` ranks cases by how long and how far they have been out of range (not just red vs amber), ignores readings taken in defrost, labels each case (SUSTAINED / PERSISTING / NEW / INTERMITTENT / RECOVERED / IN RANGE), flags drifting, stuck-probe, overcooling and stale data, and spots circuit-wide and rack-wide problems. It is plain code run in the browser. The same read is passed to the Ask Pumpdown chat as `READ:` lines.
+Each report is one snapshot per case, so this works best with frequent report imports. Graph-PDF import (continuous curves) is still not built. Imports still work if the v15 SQL has not been run (the app retries without the new columns).
