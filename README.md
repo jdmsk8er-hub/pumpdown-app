@@ -137,3 +137,9 @@ Added R-407A, R-507A, R-454A, R-454C, R-744 (CO2), R-290 and R-600a. Every fluid
 - Owner dashboard: a count of 0 is no longer yellow. Zero payment problems / canceled / signed-up-no-card show green, other zero counts show neutral.
 - A $0 fixed-cost line (a free plan) is shown normally, and the "cost line is still $0" warning is removed.
 - No SQL.
+
+## v30
+- Case graph: drag across the graph to zoom in (mouse: click and drag; phone: drag sideways, up and down still scrolls). Works on Day, Week and Month, and you can zoom in again inside a zoom.
+- "Reset zoom" button next to Day / Week / Month, or double-click the graph. Changing Day/Week/Month or opening another case resets it.
+- The time labels follow what is on screen (clock times when zoomed to a day or less, day + time up to 4 days, then days / dates). The vertical scale tightens when zoomed.
+- Rack-mate compare follows the same zoom. No SQL.

@@ -255,6 +255,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const goHome=()=>{ setStack([{screen:"home"}]); setDrawer(false); };
 
   const [range,setRange]=useState("Month");
+  const [zoom,setZoom]=useState(null);   // {from,to} when the case graph is zoomed in; null = full range
+  const [sel,setSel]=useState(null);     // {a,b} point indexes while dragging a zoom box
+  const dragRef=useRef(null);
   const [compare,setCompare]=useState(false);
   const [editMode,setEditMode]=useState("view");
   const [unitTab,setUnitTab]=useState("overview");
@@ -298,12 +301,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const caseData = useMemo(()=>{
     if(node.screen!=="case"||!aCase) return [];
     const cutoff=Date.now()-RANGES[range]*DAY;
-    const base=historyFor(aCase).filter(p=>p.t>=cutoff);
+    const zf=zoom?Math.max(cutoff,zoom.from):cutoff, zt=zoom?zoom.to:Infinity;   // drag-to-zoom window
+    const base=historyFor(aCase).filter(p=>p.t>=zf&&p.t<=zt);
     if(!compare) return base.map(p=>({ t:p.t, [aCase.id]:p.temp }));
     const idx=new Map(base.map(p=>[p.t,{ t:p.t, [aCase.id]:p.temp }]));
-    (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=cutoff).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=p.temp; else idx.set(p.t,{ t:p.t, [m.id]:p.temp }); }));
+    (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=zf&&p.t<=zt).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=p.temp; else idx.set(p.t,{ t:p.t, [m.id]:p.temp }); }));
     return [...idx.values()].sort((a,b)=>a.t-b.t);
-  },[node.screen,node.storeId,node.rackId,node.caseId,range,compare,histories,matePick]);
+  },[node.screen,node.storeId,node.rackId,node.caseId,range,zoom,compare,histories,matePick]);
 
   const findNode=text=>{ const m=(text||"").toLowerCase().match(/\b([a-z]\d{1,2}[a-z]?)\b/); if(!m) return null; let f=null; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===m[1]) f={s,r,c}; }))); return f?{label:`Open ${f.c.id}`, node:{screen:"case",storeId:f.s.id,rackId:f.r.id,caseId:f.c.id}}:null; };
   const send=async(arg)=>{
@@ -339,7 +343,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
   useEffect(()=>{ setRackEdit(false); },[node.screen,node.storeId,node.rackId]);
-  useEffect(()=>{ setMatePick([]); setCompare(false); },[node.caseId,node.rackId]);
+  useEffect(()=>{ setMatePick([]); setCompare(false); setZoom(null); setSel(null); },[node.caseId,node.rackId]);
   const loadReqs=async()=>{ try{ let rs=await loadJoinRequests(); let joined=false; for(const r of rs.filter(x=>x.fits)){ try{ const c=await checkJoinRequest(r.id); if(c.status==="joined") joined=true; }catch(e){} } if(joined){ await reload(); rs=await loadJoinRequests(); setJoinMsg("A waiting request now fits and has been completed."); } setJoinReqs(rs); }catch(e){ setJoinReqs([]); } };
   useEffect(()=>{ if(node.screen==="team"){ loadInvites().then(setInvites).catch(()=>{}); loadReqs(); setJoinMsg(""); } if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
@@ -405,7 +409,20 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
   const flagCases = s => { const out=[]; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status!=="ok") out.push({rack:r,c}); })); return out.sort((a,b)=>(prioOf(b.c)-prioOf(a.c))||((b.c.cur-b.c.target)-(a.c.cur-a.c.target))); };
   const storePriority = s => { const f=flags(s); return f.crit?0:f.warn?1:s.overnight?2:3; };
-  const fmtX=t=>{ const d=new Date(t); return range==="Day"?`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`:range==="Week"?["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()]:`${d.getMonth()+1}/${d.getDate()}`; };
+  // X-axis labels follow how much time is on screen (zoomed in = clock times, zoomed out = days / dates)
+  const spanDays=caseData.length>1?(caseData[caseData.length-1].t-caseData[0].t)/DAY:0;
+  const fmtX=t=>{ const d=new Date(t); const hm=`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; const dn=["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()];
+    return spanDays<=1.6?hm:spanDays<=4?`${dn} ${hm}`:range==="Day"?hm:range==="Week"?dn:`${d.getMonth()+1}/${d.getDate()}`; };
+  // Drag across the graph to zoom. Mouse: click and drag. Phone: drag sideways (up and down still scrolls the page).
+  // Turn a finger / mouse position into a data point. The plot's real left and right edges are read from the graph's own grid lines, so it stays exact on any screen size.
+  const idxAt=e=>{ const box=e.currentTarget.getBoundingClientRect(); const N=caseData.length; if(N<2) return 0;
+    let l=box.left+26, r=box.right-14; const g=e.currentTarget.querySelector(".recharts-cartesian-grid-horizontal line, .recharts-cartesian-grid line");
+    if(g){ const gb=g.getBoundingClientRect(); if(gb.width>20){ l=gb.left; r=gb.right; } }
+    const f=Math.min(1,Math.max(0,(e.clientX-l)/Math.max(1,r-l))); return Math.round(f*(N-1)); };
+  const zDown=e=>{ if(e.pointerType==="mouse"&&e.button!==0) return; dragRef.current={ x0:e.clientX, i0:idxAt(e), on:false }; };
+  const zMove=e=>{ const d=dragRef.current; if(!d) return; if(!d.on){ if(Math.abs(e.clientX-d.x0)<8) return; d.on=true; try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){} } setSel({ a:d.i0, b:idxAt(e) }); };
+  const zUp=e=>{ const d=dragRef.current; dragRef.current=null; if(!d||!d.on) return; const i1=idxAt(e), a=Math.min(d.i0,i1), b=Math.max(d.i0,i1); setSel(null); if(b-a>=2&&caseData[a]&&caseData[b]) setZoom({ from:caseData[a].t, to:caseData[b].t }); };
+  const zCancel=()=>{ dragRef.current=null; setSel(null); };
 
   const mutateUnit = fn => setStores(prev=>prev.map(s=>{
     if(s.id!==node.storeId) return s;
@@ -1015,7 +1032,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const picked=mates.filter(m=>matePick.includes(m.id));
     const vals=[]; caseData.forEach(r=>Object.keys(r).forEach(k=>{ if(k!=="t"&&Number.isFinite(r[k])) vals.push(r[k]); }));
     const tg=Number(aCase.target);
-    const lo=Math.floor(Math.min(...vals,tg)-3), hi=Math.ceil(Math.max(...vals,tg+8)+2);
+    const lo=Math.floor(Math.min(...vals,tg)-(zoom?2:3)), hi=Math.ceil(Math.max(...vals,tg+(zoom?3:8))+2);
     const ownColor=picked.length?P.frost:"url(#lg)";
     return (
       <Wrap>
@@ -1032,7 +1049,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {unitTabBar()}
         {unitTab==="overview" && <>
           <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", marginBottom:10 }}>
-            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>setRange(rk)} style={seg(range===rk)}>{rk}</button>)}
+            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>{ setRange(rk); setZoom(null); }} style={seg(range===rk)}>{rk}</button>)}
+            {zoom&&<button onClick={()=>setZoom(null)} style={seg(true,P.cyan)} data-testid="reset-zoom">Reset zoom</button>}
             <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
           </div>
           {compare && <div style={{ ...card, padding:"11px 12px", marginBottom:10 }}>
@@ -1050,6 +1068,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </div>
           </div>}
           <div style={{ ...card, padding:"14px 8px 8px", marginBottom:14 }}>
+            <div data-testid="case-chart" onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel} onDoubleClick={()=>setZoom(null)} style={{ touchAction:"pan-y", userSelect:"none", WebkitUserSelect:"none", cursor:"crosshair" }}>
             <ResponsiveContainer width="100%" height={250}>
               <LineChart data={caseData} margin={{ top:6, right:14, left:-8, bottom:0 }}>
                 <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor={P.blue}/><stop offset="0.5" stopColor={P.violet}/><stop offset="1" stopColor={P.magenta}/></linearGradient></defs>
@@ -1061,12 +1080,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 <XAxis dataKey="t" tickFormatter={fmtX} tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} minTickGap={36}/>
                 <YAxis tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} width={34} domain={[lo,hi]} allowDataOverflow/>
                 <Tooltip contentStyle={{ background:P.bg0, border:`1px solid ${P.lineLt}`, borderRadius:8, fontFamily:FM, fontSize:12 }} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>[`${v}°F`]}/>
+                {sel&&caseData[sel.a]&&caseData[sel.b]&&<ReferenceArea x1={caseData[Math.min(sel.a,sel.b)].t} x2={caseData[Math.max(sel.a,sel.b)].t} fill={P.violet} fillOpacity={0.28} stroke={P.violet} strokeOpacity={0.6}/>}
                 <Line type="monotone" dataKey={aCase.id} stroke={ownColor} strokeWidth={2.4} dot={false} isAnimationActive={false}/>
                 {compare && picked.map(m=><Line key={m.id} type="monotone" dataKey={m.id} stroke={mateColor(m.id)} strokeWidth={1.4} strokeOpacity={0.8} dot={false} isAnimationActive={false}/>)}
               </LineChart>
             </ResponsiveContainer>
+            </div>
             {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
-            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tg+2}°)</span><span><span style={{ color:P.crit }}>■</span> critical (over {tg+6}°)</span></div>
+            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tg+2}°)</span><span><span style={{ color:P.crit }}>■</span> critical (over {tg+6}°)</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
           </div>
           {(()=>{ const a=anOf(aCase); const old=aCase.remark&&!String(aCase.remark).startsWith("No analysis")?aCase.remark:""; return (
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>
