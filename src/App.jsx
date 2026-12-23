@@ -302,16 +302,18 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const AN = useMemo(()=>buildAnalysis(stores,histories,units),[stores,histories,units]);
   const anOf = c => AN.byDb[c.dbId];
   const prioOf = c => anOf(c)?.score ?? (c.status==="crit"?50:25);
+  // Day / Week / Month count back from this case's newest reading, not from right now, so older data still draws.
+  const lastRead = useMemo(()=>node.screen==="case"&&aCase?historyFor(aCase).reduce((m,p)=>p.t>m?p.t:m,0):0,[node.screen,node.storeId,node.rackId,node.caseId,histories]);
   const caseData = useMemo(()=>{
     if(node.screen!=="case"||!aCase) return [];
-    const cutoff=Date.now()-RANGES[range]*DAY;
+    const cutoff=(lastRead||Date.now())-RANGES[range]*DAY;
     const zf=zoom?Math.max(cutoff,zoom.from):cutoff, zt=zoom?zoom.to:Infinity;   // drag-to-zoom window
     const base=historyFor(aCase).filter(p=>p.t>=zf&&p.t<=zt);
     if(!compare) return base.map(p=>({ t:p.t, [aCase.id]:T(p.temp,units) }));
     const idx=new Map(base.map(p=>[p.t,{ t:p.t, [aCase.id]:T(p.temp,units) }]));
     (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=zf&&p.t<=zt).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=T(p.temp,units); else idx.set(p.t,{ t:p.t, [m.id]:T(p.temp,units) }); }));
     return [...idx.values()].sort((a,b)=>a.t-b.t);
-  },[node.screen,node.storeId,node.rackId,node.caseId,range,zoom,compare,histories,matePick,units]);
+  },[node.screen,node.storeId,node.rackId,node.caseId,range,zoom,compare,histories,matePick,units,lastRead]);
 
   const findNode=text=>{ const m=(text||"").toLowerCase().match(/\b([a-z]\d{1,2}[a-z]?)\b/); if(!m) return null; let f=null; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===m[1]) f={s,r,c}; }))); return f?{label:`Open ${f.c.id}`, node:{screen:"case",storeId:f.s.id,rackId:f.r.id,caseId:f.c.id}}:null; };
   const send=async(arg)=>{
@@ -417,7 +419,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   // X-axis labels follow how much time is on screen (zoomed in = clock times, zoomed out = days / dates)
   const spanDays=caseData.length>1?(caseData[caseData.length-1].t-caseData[0].t)/DAY:0;
   const fmtX=t=>{ const d=new Date(t); const hm=`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; const dn=["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()];
-    return spanDays<=1.6?hm:spanDays<=4?`${dn} ${hm}`:range==="Day"?hm:range==="Week"?dn:`${d.getMonth()+1}/${d.getDate()}`; };
+    return spanDays<=1.6?hm:spanDays<=4?`${dn} ${hm}`:range==="Day"?hm:range==="Week"&&Date.now()-lastRead<7*DAY?dn:`${d.getMonth()+1}/${d.getDate()}`; };
   // Drag across the graph to zoom. Mouse: click and drag. Phone: drag sideways (up and down still scrolls the page).
   // Turn a finger / mouse position into a data point. The plot's real left and right edges are read from the graph's own grid lines, so it stays exact on any screen size.
   const idxAt=e=>{ const box=e.currentTarget.getBoundingClientRect(); const N=caseData.length; if(N<2) return 0;
@@ -1059,6 +1061,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {zoom&&<button onClick={()=>setZoom(null)} style={seg(true,P.cyan)} data-testid="reset-zoom">Reset zoom</button>}
             <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
           </div>
+          {lastRead>0 && <div data-testid="last-update" style={{ fontSize:11.5, color:P.crit, margin:"0 2px 8px" }}>Last update: {new Date(lastRead).toLocaleString([], { month:"short", day:"numeric", ...(new Date(lastRead).getFullYear()!==new Date().getFullYear()?{ year:"numeric" }:{}), hour:"numeric", minute:"2-digit" })}</div>}
           {compare && <div style={{ ...card, padding:"11px 12px", marginBottom:10 }}>
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
               <span style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.dim }}>PICK WHICH TO SHOW</span><div style={{ flex:1 }}/>

@@ -154,3 +154,6 @@ No SQL and no new Netlify variables. Upload the zip contents and Commit changes.
 - **Imports:** Danfoss report PDFs in °C / kPa / bar are read and converted. CSV previews show which unit the file is in, with a °F / °C switch to check before saving. CSVs with ; columns and decimal commas work.
 - **Assistant:** the calculator tools take and return US or metric (`_lib/refrigerants.mjs`), so the AI never converts pressures itself.
 - **Quick converter:** pressure, vacuum, temperature, temperature difference, length, weight, capacity, airflow, air speed, volume.
+
+## v32: graph counts back from the last update
+No SQL. Day / Week / Month on a case graph now end at that case's newest reading instead of the current time, so a case with older data no longer shows a blank graph. A small red "Last update" line above the graph gives the date and time of that reading. Rack-mate compare uses the same window. Includes everything in v31.
