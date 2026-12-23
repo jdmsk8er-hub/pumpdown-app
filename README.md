@@ -157,3 +157,15 @@ No SQL and no new Netlify variables. Upload the zip contents and Commit changes.
 
 ## v32: graph counts back from the last update
 No SQL. Day / Week / Month on a case graph now end at that case's newest reading instead of the current time, so a case with older data no longer shows a blank graph. A small red "Last update" line above the graph gives the date and time of that reading. Rack-mate compare uses the same window. Includes everything in v31.
+
+
+## v33: legal pages, consent, one-tap cancel, accessibility
+No SQL. Upload the zip contents and Commit changes. Everyone sees the "I agree" screen once (`TERMS_VERSION` is now 2026-12-23).
+- **Pages:** terms.html and privacy.html updated to match what the code does; refunds.html, cookies.html and accessibility.html are new.
+- **Consent before the monthly charge:** a tick box sits by the start buttons and the server refuses checkout without it. The time they agreed is saved on the Stripe subscription (`autorenew_agreed_at`).
+- **One-tap cancel:** Menu -> Package and billing -> Cancel subscription ("Keep my subscription" undoes it). Needs nothing new in Stripe.
+- **Terms email:** each new subscriber is emailed the price, renewal and how to cancel (`_lib/ack.mjs`, uses the existing `RESEND_API_KEY`).
+- **New optional Netlify variables:** `BUSINESS_ADDRESS` (shown at the bottom of emails), `STRIPE_TAX` = `on` (turns on Stripe Tax at checkout; set up Stripe Tax first or checkout will fail).
+- **Elevation lookup** moved from Open-Meteo (its free service bars apps with subscriptions) to the US Geological Survey. US locations only; anyone else types it.
+- **Fonts** are served from public/fonts instead of Google. **Link source** is forgotten after 30 days, and nothing is counted when a browser sends Global Privacy Control or Do Not Track.
+- **Accessibility:** keyboard use, linked labels, real dialogs, stronger contrast, and a switch to pause the moving background.

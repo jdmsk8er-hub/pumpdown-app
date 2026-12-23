@@ -10,9 +10,10 @@ import { TERMS_VERSION } from "./legal.js";
 import InstallPrompt from "./InstallPrompt.jsx";
 import Admin from "./Admin.jsx";
 import { logAppVisit } from "./track.js";
+import { linkBtn } from "./a11y.jsx";
 
 function Loading({ text = "LOADING…" }) {
-  return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
+  return <div role="status" style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
 }
 
 function TrialBar({ profile }) {
@@ -21,7 +22,7 @@ function TrialBar({ profile }) {
   const days = Math.ceil(ms / 86400000);
   const ended = ms <= 0;
   return (
-    <div style={{ background: ended ? "#3A1020" : "#1B1238", color: ended ? P.crit : P.cyan, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>
+    <div role="status" style={{ background: ended ? "#3A1020" : "#1B1238", color: ended ? P.crit : P.cyan, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>
       {ended ? "Your free trial has ended. You can still view your data, but adding locations is paused." : `Free trial: ${days} day${days === 1 ? "" : "s"} left`}
     </div>
   );
@@ -31,11 +32,11 @@ function TrialBar({ profile }) {
 function BillingBar({ profile }) {
   const st = profile.subscription_status;
   const end = profile.period_end ? new Date(profile.period_end).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
-  const note = (txt, bg, col) => <div style={{ background: bg, color: col, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>{txt}</div>;
+  const note = (txt, bg, col) => <div role="status" style={{ background: bg, color: col, fontFamily: F, fontSize: 12, letterSpacing: 0.5, textAlign: "center", padding: "6px 10px", borderBottom: `1px solid ${P.line}` }}>{txt}</div>;
   if (profile.parent_id || profile.comped) return null;
-  if (st === "past_due") return note("Your last payment didn't go through. Open the menu → Change package → Manage billing to update your card.", "#3A1020", P.crit);
-  if (st === "canceled" && profile.stripe_subscription_id) return note("Your subscription has ended. Open the menu → Change package to subscribe again.", "#3A1020", P.crit);
-  if (profile.cancel_at_end && end && (st === "active" || st === "trialing")) return note(`Your subscription is set to end on ${end}.`, "#2A2210", P.amber);
+  if (st === "past_due") return note("Your last payment didn't go through. Open the menu → Package and billing → Manage card and invoices to update your card.", "#3A1020", P.crit);
+  if (st === "canceled" && profile.stripe_subscription_id) return note("Your subscription has ended. Open the menu → Package and billing to subscribe again.", "#3A1020", P.crit);
+  if (profile.cancel_at_end && end && (st === "active" || st === "trialing")) return note(`Your subscription is canceled and ends on ${end}. You can turn it back on from the menu → Package and billing.`, "#2A2210", P.amber);
   return null;
 }
 
@@ -197,14 +198,14 @@ function Root() {
     return <JoinConsent code={inviteCode} onDone={(joined) => { if (joined) { window.location.reload(); return; } setConsentDone(true); loadWait(); loadProfile(uid); }} />;
   }
   if (!profile.parent_id && (!profile.plan || profile.subscription_status === "incomplete")) {
-    return <>{notice && <div onClick={() => setNotice("")} style={{ background: "#1B1238", color: P.cyan, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px", cursor: "pointer" }}>{notice}</div>}<PackagePicker username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} /></>;
+    return <>{notice && <div role="status" style={{ background: "#1B1238", color: P.cyan, fontFamily: F, fontSize: 13, textAlign: "center", padding: "6px 10px" }}>{notice} <button onClick={() => setNotice("")} style={{ ...linkBtn, color: P.dim }}>Dismiss</button></div>}<PackagePicker trialUsed={!!profile.trial_used} username={profile.username} onChosen={() => loadProfile(uid)} onSignOut={signOut} /></>;
   }
   if (hash === "#admin") return <Admin onBack={() => { window.location.hash = ""; }} />;
   return (
     <>
-      {inviteMsg && <div style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}
+      {inviteMsg && <div role="alert" style={{ background: "#3A1020", color: P.crit, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>Couldn't join the team: {inviteMsg}</div>}
       {waitReq && <JoinWaiting req={waitReq} onChanged={loadWait} />}
-      {notice && <div onClick={() => setNotice("")} style={{ background: "#102A22", color: P.green, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px", cursor: "pointer" }}>{notice} <span style={{ color: P.dim }}>(tap to dismiss)</span></div>}
+      {notice && <div role="status" style={{ background: "#102A22", color: P.green, fontFamily: F, fontSize: 12, textAlign: "center", padding: "6px 10px" }}>{notice} <button onClick={() => setNotice("")} style={{ ...linkBtn, color: P.dim }}>Dismiss</button></div>}
       <BillingBar profile={profile} />
       <TrialBar profile={profile} />
       <App profile={profile} onSignOut={signOut} refreshProfile={() => loadProfile(uid)} />

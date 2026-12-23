@@ -4,6 +4,7 @@
 // team members are never changed by Stripe.
 import { stripeCall, verifySignature } from "./_lib/stripe.mjs";
 import { svcRpc } from "./_lib/supa.mjs";
+import { sendSubscriptionEmail } from "./_lib/ack.mjs";
 import { normalizeSubscription, customerIdOf, TOPUP_MICRO } from "./_lib/billing.mjs";
 
 const ok = (msg = "ok") => new Response(msg, { status: 200 });
@@ -63,6 +64,8 @@ export default async (req) => {
           const sub = await stripeCall("GET", `/subscriptions/${encodeURIComponent(obj.subscription)}`, { expand: ["items.data.price"] });
           if (!sub.metadata?.user_id && obj.client_reference_id) sub.metadata = { ...(sub.metadata || {}), user_id: obj.client_reference_id };
           console.log("stripe: checkout", await applySub({ ...event, type: "checkout.session.completed" }, sub));
+          // the written copy of what they agreed to (price, renewal, how to cancel); a mail problem never fails the webhook
+          await sendSubscriptionEmail({ to: obj.customer_details?.email || obj.customer_email, sub });
         }
         break;
       }

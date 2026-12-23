@@ -3,13 +3,13 @@ import { P, F } from "./App.jsx";
 import { joinPreview, joinTeam, checkJoinRequest, cancelJoinRequest } from "./db.js";
 
 function Loading({ text = "LOADING…" }) {
-  return <div style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
+  return <div role="status" style={{ minHeight: "100vh", background: P.bg0, color: P.dim, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, letterSpacing: 2 }}>{text}</div>;
 }
 
 const ROLE_NAME = { supervisor: "supervisor", technician: "technician", contractor: "contractor" };
 const OVER_LABEL = { locations: "locations", circuits: "circuits", supervisors: "supervisor seats", technicians: "technician seats" };
 const box = { background: P.panel, border: `1px solid ${P.line}`, borderRadius: 14, padding: 18, maxWidth: 440, width: "100%", boxSizing: "border-box" };
-const btnMain = { background: `linear-gradient(135deg, ${P.violet}, ${P.magenta})`, border: "none", color: "#fff", borderRadius: 10, padding: "11px 18px", cursor: "pointer", fontWeight: 600, fontFamily: F, fontSize: 14 };
+const btnMain = { background: `linear-gradient(135deg, ${P.btn1}, ${P.btn2})`, border: "none", color: "#fff", borderRadius: 10, padding: "11px 18px", cursor: "pointer", fontWeight: 600, fontFamily: F, fontSize: 14 };
 const btnGhost = { background: "transparent", border: `1px solid ${P.line}`, color: P.txt, borderRadius: 10, padding: "11px 16px", cursor: "pointer", fontWeight: 600, fontFamily: F, fontSize: 14 };
 
 // An existing account opens a team invite: explain what changes, then join (or wait for room)
@@ -28,18 +28,18 @@ export function JoinConsent({ code, onDone }) {
     catch (e) { setErr(e.message || "Something went wrong."); setBusy(false); }
   };
   const shell = (children) => (
-    <div style={{ minHeight: "100vh", background: P.bg0, color: P.txt, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, padding: 16 }}>
+    <main style={{ minHeight: "100vh", background: P.bg0, color: P.txt, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: F, padding: 16 }}>
       <div style={box}>{children}</div>
-    </div>
+    </main>
   );
   if (!pv && !err) return <Loading text="CHECKING YOUR INVITE…" />;
   if (err && !pv) return shell(<><div style={{ marginBottom: 14 }}>{err}</div><button style={btnGhost} onClick={() => dismiss(false)}>Continue to my account</button></>);
-  if (!pv.valid || pv.blocker) return shell(<><div style={{ fontWeight: 600, fontSize: 17, color: P.frost, marginBottom: 8 }}>This invite can't be used</div><div style={{ fontSize: 14, color: P.dim, marginBottom: 14 }}>{pv.valid ? pv.blocker : pv.message}</div><button style={btnGhost} onClick={() => dismiss(false)}>Continue to my account</button></>);
+  if (!pv.valid || pv.blocker) return shell(<><div role="heading" aria-level={1} style={{ fontWeight: 600, fontSize: 17, color: P.frost, marginBottom: 8 }}>This invite can't be used</div><div style={{ fontSize: 14, color: P.dim, marginBottom: 14 }}>{pv.valid ? pv.blocker : pv.message}</div><button style={btnGhost} onClick={() => dismiss(false)}>Continue to my account</button></>);
   const m = pv.mine || {};
   const over = pv.over || [];
   const role = ROLE_NAME[pv.role] || pv.role;
   return shell(<>
-    <div style={{ fontWeight: 600, fontSize: 19, color: P.frost, marginBottom: 4 }}>Join {pv.inviter}'s team?</div>
+    <div role="heading" aria-level={1} style={{ fontWeight: 600, fontSize: 19, color: P.frost, marginBottom: 4 }}>Join {pv.inviter}'s team?</div>
     <div style={{ fontSize: 13, color: P.dim, marginBottom: 14 }}>You're signed in with your own account. Here's what changes.</div>
     <div style={{ fontSize: 14, lineHeight: 1.55, marginBottom: 14 }}>
       <div>• You join as a <b>{role}</b>.</div>
@@ -56,7 +56,7 @@ export function JoinConsent({ code, onDone }) {
       <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} style={{ marginTop: 3 }} />
       <span>I understand {pv.inviter} will be able to see and edit my locations, and my own package ends when I join.</span>
     </label>
-    {err && <div style={{ color: P.crit, fontSize: 13, marginBottom: 10 }}>{err}</div>}
+    {err && <div role="alert" style={{ color: P.crit, fontSize: 13, marginBottom: 10 }}>{err}</div>}
     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
       <button disabled={!agree || busy} onClick={go} style={{ ...btnMain, opacity: !agree || busy ? 0.5 : 1 }}>{busy ? "Working…" : pv.fits ? "Join team" : "Send request"}</button>
       <button disabled={busy} onClick={() => dismiss(false)} style={btnGhost}>Not now</button>
@@ -86,7 +86,7 @@ export function JoinWaiting({ req, onChanged }) {
       <div style={{ display: "flex", gap: 14, marginTop: 6, alignItems: "center", flexWrap: "wrap" }}>
         <button disabled={busy} onClick={check} style={{ background: "none", border: "none", color: P.cyan, cursor: "pointer", fontFamily: F, fontSize: 12.5, textDecoration: "underline", padding: 0 }}>{busy ? "Checking…" : "Check again"}</button>
         <button disabled={busy} onClick={cancel} style={{ background: "none", border: "none", color: P.dim, cursor: "pointer", fontFamily: F, fontSize: 12.5, textDecoration: "underline", padding: 0 }}>Cancel request</button>
-        {msg && <span style={{ color: P.dim }}>{msg}</span>}
+        {msg && <span role="status" style={{ color: P.dim }}>{msg}</span>}
       </div>
     </div>
   );

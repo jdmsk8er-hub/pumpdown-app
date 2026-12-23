@@ -12,6 +12,7 @@ import { US, T, t as tx, tU, dt as dx, diffOut, tempOut, alarmText, rackText, un
 import { useUnits, UnitsScreen } from "./Units.jsx";
 import { P, F, FB, FM, R, RB, sCol, card, lbl, inp, seg, primary, ghost, head, badge } from "./theme.js";
 import { parseCsv, csvTempUnit, rowsToF, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
+import { tap, hiddenInput, linkBtn, Lab, Overlay, MotionToggle, LegalLinks, RenewConsent, useMotionOff } from "./a11y.jsx";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -44,7 +45,7 @@ const RANGES = { Day:1, Week:7, Month:30 };
 const SUGGEST = ["What's my priority today?","What changed overnight?","Which cases are starting to drift?"];
 
 // Account-wide read of every case: uses each case's history when it has been loaded, and plain status when it hasn't.
-const tierCol = t => t==="sustained"?P.crit : (t==="new"||t==="persisting")?P.amber : t==="intermittent"?P.violet : t==="recovered"?P.cyan : P.green;
+const tierCol = t => t==="sustained"?P.crit : (t==="new"||t==="persisting")?P.amber : t==="intermittent"?"#9D7CFF" : t==="recovered"?P.cyan : P.green;
 function buildAnalysis(stores, histories, units){
   const byDb={}, groups={}; const now=Date.now();
   stores.forEach(s=>(s.racks||[]).forEach(r=>{
@@ -74,7 +75,7 @@ function brain(qRaw, stores, alarms, msgs, AN){
     }
   }
   if(q.includes("priorit")||q.includes("run order")||q.includes("first")||q.includes("today")||q.includes("what should")||q.includes("worst")){
-    if(!bad.length) return { text:"You're clear — every case across your locations is in range. Quiet morning." };
+    if(!bad.length) return { text:"You're clear — every case was in range on the latest reports you imported." };
     const lines=bad.map((x,i)=>`${i+1}. ${x.c.id} ${x.c.name} — ${x.s.name} · Rack ${x.r.id} (${tx(x.c.cur)}, ${(AN?.byDb?.[x.c.dbId]?.label||x.c.status).toLowerCase()})`);
     return { text:`Run order, worst first:\n${lines.join("\n")}\n\nStart with ${bad[0].c.id}: ${AN?.byDb?.[bad[0].c.dbId]?.loaded?AN.byDb[bad[0].c.dbId].headline:bad[0].c.remark}`, action:{label:`Open ${bad[0].c.id}`, node:node(bad[0])} };
   }
@@ -92,7 +93,7 @@ function brain(qRaw, stores, alarms, msgs, AN){
 }
 
 // What the assistant is allowed to see: a compact snapshot of this person's own locations (never other accounts).
-const SITE_URL = "https://pumpdownrefrigeration.net";   // the public website (waitlist for now); change this one line when the new site is ready
+const SITE_URL = "https://pumpdownrefrigeration.net";   // the public website 
 const REFRIGERANTS = ["R-22","R-134a","R-404A","R-407A","R-407C","R-410A","R-448A","R-449A","R-507A","R-290","R-744","Other"];
 const rackRefrig = r => r.refrigerant || [...new Set((r.cases||[]).map(c=>c.refrig).filter(Boolean))][0] || "";
 const sysLabel = (rack, sys) => `${rack}${/^\d$/.test(String(sys))?"0"+sys:sys}`;
@@ -144,7 +145,7 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
 
 const limitMessage=(reason,st)=>{
   const d=st?.resets_at?new Date(st.resets_at).toLocaleDateString([], { month:"short", day:"numeric", timeZone:"UTC" }):"next month";
-  if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance. The account owner can add more AI from the menu → Change package.`;
+  if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance. The account owner can add more AI from the menu → Package and billing.`;
   if(reason==="day_limit") return "That's the daily limit for one person. It keeps the monthly allowance from running out in a day. Try again tomorrow.";
   if(reason==="rate") return "Easy there. Give it a minute and try again.";
   return "The AI assistant needs an active package. Check your package from the menu.";
@@ -162,10 +163,10 @@ B07b Ice Cream,-9,-10`;
 // Flakes live in typed arrays and are painted straight into a pixel buffer, so it stays smooth. Phones get fewer flakes,
 // and it trims the count by itself if a device can't keep up.
 function DotWave(){
-  const ref=useRef(null);
+  const ref=useRef(null); const still=useMotionOff();
   useEffect(()=>{
     const c=ref.current; if(!c) return; const ctx=c.getContext("2d"); if(!ctx) return;
-    const reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce=still||(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     let W=0,H=0,raf=0,last=performance.now(),t=0,N=0,active=0,img=null,buf=null,R=300;
     let X,Y,VX,VY,Z,PH,CORE,G,SW,AL,RGB,LIFE;
     const mouse={x:0,y:0,on:false,act:0}; const cen={x:0,y:0};
@@ -228,16 +229,16 @@ function DotWave(){
       ctx.putImageData(img,0,0);
       raf=requestAnimationFrame(step);
     };
-    const onVis=()=>{ if(document.hidden){ cancelAnimationFrame(raf); raf=0; } else if(!raf){ last=performance.now(); raf=requestAnimationFrame(step); } };
+    const onVis=()=>{ if(reduce) return; if(document.hidden){ cancelAnimationFrame(raf); raf=0; } else if(!raf){ last=performance.now(); raf=requestAnimationFrame(step); } };
     document.addEventListener("visibilitychange",onVis);
     if(reduce){ step(performance.now()); cancelAnimationFrame(raf); raf=0; } else raf=requestAnimationFrame(step);
     return ()=>{ cancelAnimationFrame(raf); window.removeEventListener("resize",onResize); window.removeEventListener("pointermove",move); window.removeEventListener("pointerdown",move); window.removeEventListener("pointerup",leave); window.removeEventListener("pointercancel",leave); document.removeEventListener("pointerleave",leave); window.removeEventListener("blur",leave); document.removeEventListener("visibilitychange",onVis); };
-  },[]);
+  },[still]);
   return <canvas ref={ref} aria-hidden="true" style={{ position:"fixed", inset:0, width:"100%", height:"100%", pointerEvents:"none", opacity:.9, zIndex:0 }}/>;
 }
 
 // ── atoms ──────────────────────────────────────────────────────────────────────────
-const Dot=({s})=><span style={{ width:8,height:8,borderRadius:"50%",background:sCol(s),boxShadow:`0 0 8px ${sCol(s)}`,display:"inline-block",flexShrink:0 }}/>;
+const Dot=({s})=><span role="img" aria-label={{ok:"In range",warn:"Warning",crit:"Critical"}[s]||"Status unknown"} style={{ width:8,height:8,borderRadius:"50%",background:sCol(s),boxShadow:`0 0 8px ${sCol(s)}`,display:"inline-block",flexShrink:0 }}/>;
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
 export default function App({ profile, onSignOut, refreshProfile }){
@@ -280,13 +281,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
   const [invLabel,setInvLabel]=useState(""); const [invBusy,setInvBusy]=useState(""); const [invMsg,setInvMsg]=useState(""); const [freshInvite,setFreshInvite]=useState(null); const [copied,setCopied]=useState(false); const [invEmail,setInvEmail]=useState(""); const [invPhone,setInvPhone]=useState(""); const [invSend,setInvSend]=useState(""); const [invSendMsg,setInvSendMsg]=useState(""); const [joinReqs,setJoinReqs]=useState([]); const [joinMsg,setJoinMsg]=useState(""); const [joinBusy,setJoinBusy]=useState(""); const [removeAsk,setRemoveAsk]=useState(false); const [promoCode,setPromoCode]=useState(""); const [promoBusy,setPromoBusy]=useState(false); const [leaveBusy,setLeaveBusy]=useState(false); const [leaveMsg,setLeaveMsg]=useState("");
   const [invUnder,setInvUnder]=useState(""); const [moveTo,setMoveTo]=useState(""); const [moveBusy,setMoveBusy]=useState(false); const [moveMsg,setMoveMsg]=useState("");
-  const [bMode,setBMode]=useState(null); const [bBusy,setBBusy]=useState("");
+  const [renewOk,setRenewOk]=useState(false); const [bMode,setBMode]=useState(null); const [bBusy,setBBusy]=useState("");
   useEffect(()=>{ if(node.screen==="plan") billingMode().then(setBMode); },[node.screen]);
   const [impText,setImpText]=useState(""); const [imp,setImp]=useState(null); const [connBrand,setConnBrand]=useState("Danfoss"); const [impTarget,setImpTarget]=useState(null);
 
   // Pumpdown assistant
   const [aiOpen,setAiOpen]=useState(false);
-  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps in US or metric units (I'll ask for the site's elevation when I need it). I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
+  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. I'm an AI, not a person, and I can get things wrong, so check anything that matters. Ask me to help troubleshoot a case, explain a reading, or work out superheat, subcooling and saturation temps in US or metric units (I'll ask for the site's elevation when I need it). I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
   const [chatIn,setChatIn]=useState("");
   const [thinking,setThinking]=useState(false); const [aiStatus,setAiStatus]=useState(null);
 
@@ -410,7 +411,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     try{ const rows=parseAlarmCsv(await f.text()); setAlarmRows(rows); if(!rows.length) setImpMsg("Couldn't find alarms in that file. It needs a header row with a description column."); }
     catch(e){ setImpMsg("Couldn't read that file."); }
   };
-  if(loading) return <div style={{ minHeight:"100vh", background:P.bg0, color:P.dim, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, letterSpacing:2 }}>LOADING YOUR LOCATIONS…</div>;
+  if(loading) return <div role="status" style={{ minHeight:"100vh", background:P.bg0, color:P.dim, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, letterSpacing:2 }}>LOADING YOUR LOCATIONS…</div>;
 
 
   const flags = s => { let crit=0,warn=0; (s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.status==="crit")crit++; else if(c.status==="warn")warn++; })); (s.rtus||[]).forEach(u=>{ if(u.status==="warn")warn++; if(u.status==="crit")crit++; }); return {crit,warn}; };
@@ -442,13 +443,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const chipsGrid = fields => (
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:9 }}>
       {fields.map(([k,v])=> editMode==="view"
-        ? <div key={k} style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, padding:"8px 11px" }}><div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1, textTransform:"uppercase" }}>{k}</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{v}</div></div>
-        : <div key={k}><label style={lbl}>{k}</label><input defaultValue={v} style={inp}/></div>)}
+        ? <div key={k} style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, padding:"8px 11px" }}><div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1, textTransform:"uppercase" }}>{k}</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{v}</div></div>
+        : <div key={k}><Lab>{k}</Lab><input defaultValue={v} style={inp}/></div>)}
     </div>
   );
   const unitTabBar = () => (
     <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:14 }}>
-      {["overview","updates"].map(t=><button key={t} onClick={()=>setUnitTab(t)} style={seg(unitTab===t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
+      {["overview","updates"].map(t=><button key={t} onClick={()=>setUnitTab(t)} aria-pressed={unitTab===t} style={seg(unitTab===t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
     </div>
   );
   const editToggle = ()=><button onClick={()=>setEditMode(m=>m==="edit"?"view":"edit")} style={seg(editMode==="edit",P.magenta)}>{editMode==="edit"?"Done":"Edit"}</button>;
@@ -469,26 +470,26 @@ export default function App({ profile, onSignOut, refreshProfile }){
             <AiMark size={30}/><div style={{ fontFamily:F, fontWeight:600, letterSpacing:1.5, fontSize:12, color:P.pink }}>PUMPDOWN · BRIEFING</div>
             <div style={{ flex:1 }}/><span style={{ fontSize:11, color:P.pewter, fontFamily:FM }}>{new Date().toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"})}</span>
           </div>
-          <div style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:6 }}>Good {part}, {user.name.split(" ")[0]}.</div>
+          <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:6 }}>Good {part}, {user.name.split(" ")[0]}.</div>
           <div style={{ fontSize:13.5, color:P.txt, lineHeight:1.55 }}>
             {stores.length===0
-              ? <>Welcome to Pumpdown. Add your first location and import a report from its controller. I'll start watching your cases and tell you what needs attention.</>
+              ? <>Welcome to Pumpdown. Add your first location and import a report from its controller. I'll sort the readings and show you what needs attention.</>
               : bad.length
               ? <>{storesHit} of your {stores.length} locations need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {tx(top.c.cur)} vs {tx(top.c.target)} setpoint.{topA?.loaded?` ${topA.headline}`:""}</>
-              : <>All quiet — every case across your {stores.length} locations is in range. I'll ping you the moment that changes.</>}
+              : <>All quiet — every case across your {stores.length} location{stores.length===1?"":"s"} was in range on the latest reports you imported. This isn't live, so import a new report to check again.</>}
           </div>
           {rackAlerts.slice(0,2).map(x=>(
-            <div key={x.s.id+x.r.id} onClick={()=>go({screen:"rack",storeId:x.s.id,rackId:x.r.id})} className="glow" style={{ marginTop:10, padding:"9px 12px", background:P.amber+"14", border:`1px solid ${P.amber}66`, borderRadius:RB, fontSize:12.5, color:P.txt, lineHeight:1.45, cursor:"pointer" }}>
+            <div key={x.s.id+x.r.id} {...tap(()=>go({screen:"rack",storeId:x.s.id,rackId:x.r.id}))} className="glow" style={{ marginTop:10, padding:"9px 12px", background:P.amber+"14", border:`1px solid ${P.amber}66`, borderRadius:RB, fontSize:12.5, color:P.txt, lineHeight:1.45, cursor:"pointer" }}>
               <b style={{ color:P.amber }}>Rack {x.r.id} at {x.s.name}:</b> {x.g.out} of {x.g.total} cases are out at once. Check the rack first (suction, compressors, condenser, charge) before chasing single cases. ›
             </div>))}
           {bad.length>0 && <div style={{ marginTop:12 }}>
-            <div style={{ fontFamily:F, fontSize:10.5, letterSpacing:1.5, color:P.dim, marginBottom:7 }}>RUN ORDER</div>
+            <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.5, color:P.dim, marginBottom:7 }}>RUN ORDER</div>
             {bad.slice(0,3).map((x,i)=>(
-              <div key={x.c.id} onClick={()=>go({screen:"case",storeId:x.s.id,rackId:x.r.id,caseId:x.c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"8px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:6, cursor:"pointer" }}>
+              <div key={x.c.id} {...tap(()=>go({screen:"case",storeId:x.s.id,rackId:x.r.id,caseId:x.c.id}))} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"8px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:6, cursor:"pointer" }}>
                 <span style={{ fontFamily:FM, color:P.dim, fontSize:12 }}>{i+1}</span><Dot s={x.c.status}/>
                 <span style={{ fontFamily:F, color:P.frost, fontSize:13.5 }}>{x.c.id} {x.c.name}</span>
                 <span style={{ fontFamily:FM, color:sCol(x.c.status), fontSize:12.5 }}>{tx(x.c.cur)}</span>
-                {anOf(x.c)?.loaded && <span style={{ fontSize:9.5, letterSpacing:.8, fontFamily:F, fontWeight:600, color:tierCol(anOf(x.c).tier), border:`1px solid ${tierCol(anOf(x.c).tier)}66`, borderRadius:4, padding:"1px 5px" }}>{anOf(x.c).label}</span>}
+                {anOf(x.c)?.loaded && <span style={{ fontSize:11, letterSpacing:.8, fontFamily:F, fontWeight:600, color:tierCol(anOf(x.c).tier), border:`1px solid ${tierCol(anOf(x.c).tier)}66`, borderRadius:4, padding:"1px 5px" }}>{anOf(x.c).label}</span>}
                 <span style={{ fontSize:11.5, color:P.dim }}>· {x.s.name}</span><div style={{ flex:1 }}/><span style={{ color:P.dim }}>›</span>
               </div>
             ))}
@@ -500,9 +501,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
           </div>
         </div>
 
-        {loadErr && <div style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{loadErr}</div>}
+        {loadErr && <div role="alert" style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{loadErr}</div>}
         <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
-          <div style={head}>{stores.some(x=>x.ownerId!==profile.id)?"ALL LOCATIONS":"YOUR LOCATIONS"} · {stores.length}</div>
+          <div role="heading" aria-level={2} style={head}>{stores.some(x=>x.ownerId!==profile.id)?"ALL LOCATIONS":"YOUR LOCATIONS"} · {stores.length}</div>
           {stores.length>0 && <button onClick={()=>go({screen:"addloc"})} style={{ ...primary, padding:"6px 13px", marginBottom:8 }}>+ Add location</button>}
         </div>
         {stores.length===0 && <div style={{ ...card, padding:"30px 18px", textAlign:"center" }}>
@@ -513,7 +514,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {(()=>{
           const storeCard=s=>{ const f=flags(s); const pc=f.crit?P.crit:f.warn?P.amber:s.overnight?P.violet:P.green;
             return (
-              <div key={s.id} onClick={()=>go({screen:"store",storeId:s.id})} className="glow" style={{ ...card, borderLeft:`4px solid ${pc}`, padding:14, cursor:"pointer" }}>
+              <div key={s.id} {...tap(()=>go({screen:"store",storeId:s.id}))} className="glow" style={{ ...card, borderLeft:`4px solid ${pc}`, padding:14, cursor:"pointer" }}>
                 <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
                   <div><div style={{ fontFamily:F, fontWeight:600, fontSize:18, letterSpacing:.5, color:P.frost }}>{s.name}</div>
                     <div style={{ fontSize:11.5, color:P.dim, marginTop:2 }}>{s.number}{s.number&&s.address?" · ":""}{(s.address||"").split(",")[0]}</div></div>
@@ -531,7 +532,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           const owners=[...new Set(sorted.filter(s=>s.ownerId!==profile.id).map(s=>s.ownerId))];
           return <>
             {mineList.length>0 && grid(mineList)}
-            {owners.map(o=>(<div key={o}><div style={{ ...head, marginTop:20 }}>{nameOf(o).toUpperCase()} · {roleOfId(o).toUpperCase()} · {sorted.filter(s=>s.ownerId===o).length}</div>{grid(sorted.filter(s=>s.ownerId===o))}</div>))}
+            {owners.map(o=>(<div key={o}><div role="heading" aria-level={2} style={{ ...head, marginTop:20 }}>{nameOf(o).toUpperCase()} · {roleOfId(o).toUpperCase()} · {sorted.filter(s=>s.ownerId===o).length}</div>{grid(sorted.filter(s=>s.ownerId===o))}</div>))}
           </>; })()}
       </Wrap>
     );
@@ -541,7 +542,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     <Wrap>
       <Crumb path={[aStore.name]} onBack={back} right={<button onClick={()=>{ setStoreForm({ name:aStore.name, number:aStore.number, address:aStore.address, phone:aStore.phone, controller:aStore.controller||CONTROLLERS[0] }); setEditStore(v=>!v); }} style={seg(editStore,P.magenta)}>{editStore?"Close":"Edit"}</button>}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:.5, color:P.frost }}>{aStore.name} <span style={{ color:P.dim, fontSize:14 }}>{aStore.number}</span></div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:.5, color:P.frost }}>{aStore.name} <span style={{ color:P.dim, fontSize:14 }}>{aStore.number}</span></div>
         <div style={{ fontSize:12.5, color:P.dim, marginTop:4 }}>{aStore.address}</div>
         {aStore.phone && <div style={{ fontSize:12.5, color:P.cyan, marginTop:2 }}>{aStore.phone}</div>}
         {aStore.controller && <div style={{ fontSize:12, color:P.dim, marginTop:6 }}>Controller: <span style={{ color:P.frost }}>{aStore.controller}</span></div>}
@@ -553,17 +554,17 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {(aStore.racks||[]).length>0 && <SinceLastCard data={sinceLast({ store:aStore, histories, prev:prevVisit, updates:storeUpd, nameOf })} onOpen={it=>go({screen:"case",storeId:aStore.id,rackId:it.rackId,caseId:it.c.id})}/>}
       {editStore && <div style={{ ...card, padding:15, marginBottom:14 }}>
         <div style={{ display:"grid", gap:11 }}>
-          <div><label style={lbl}>Name</label><input style={inp} value={storeForm.name||""} onChange={e=>setStoreForm(f=>({...f,name:e.target.value}))}/></div>
-          <div><label style={lbl}>Location #</label><input style={inp} value={storeForm.number||""} onChange={e=>setStoreForm(f=>({...f,number:e.target.value}))}/></div>
-          <div><label style={lbl}>Address</label><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
-          <div><label style={lbl}>Phone</label><input style={inp} value={storeForm.phone||""} onChange={e=>setStoreForm(f=>({...f,phone:e.target.value}))}/></div>
-          <div><label style={lbl}>Controller / system manager</label>
+          <div><Lab>Name</Lab><input style={inp} value={storeForm.name||""} onChange={e=>setStoreForm(f=>({...f,name:e.target.value}))}/></div>
+          <div><Lab>Location #</Lab><input style={inp} value={storeForm.number||""} onChange={e=>setStoreForm(f=>({...f,number:e.target.value}))}/></div>
+          <div><Lab>Address</Lab><input style={inp} value={storeForm.address||""} onChange={e=>setStoreForm(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
+          <div><Lab>Phone</Lab><input style={inp} value={storeForm.phone||""} onChange={e=>setStoreForm(f=>({...f,phone:e.target.value}))}/></div>
+          <div><Lab>Controller / system manager</Lab>
             <select style={{ ...inp, appearance:"auto" }} value={storeForm.controller||""} onChange={e=>setStoreForm(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
-          <div><label style={lbl}>Import a report</label>
+          <div><Lab>Import a report</Lab>
             {acked
-              ? <label onDragOver={e=>{ e.preventDefault(); setDropHot(true); }} onDragLeave={()=>setDropHot(false)} onDrop={e=>{ e.preventDefault(); setDropHot(false); startImport(e.dataTransfer.files?.[0]); }} style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${dropHot?P.magenta:P.lineLt}` }}>
+              ? <label onDragOver={e=>{ e.preventDefault(); setDropHot(true); }} onDragLeave={()=>setDropHot(false)} onDrop={e=>{ e.preventDefault(); setDropHot(false); startImport(e.dataTransfer.files?.[0]); }} style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${dropHot?P.magenta:P.lineLt}`, position:"relative" }}>
                   Drop a controller report here, or tap to choose a CSV or PDF
-                  <input type="file" accept=".csv,.txt,.tsv,.pdf,application/pdf,text/csv,text/plain" onChange={e=>{ startImport(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+                  <input type="file" accept=".csv,.txt,.tsv,.pdf,application/pdf,text/csv,text/plain" onChange={e=>{ startImport(e.target.files?.[0]); e.target.value=""; }} className="file" style={hiddenInput}/>
                 </label>
               : <button onClick={()=>startImport(null)} style={{ ...primary, width:"100%" }}>Import a report</button>}
             <div style={{ fontSize:11, color:P.pewter, marginTop:4 }}>{acked?"You'll see a preview before anything is saved. Alarm history files go through Import data in the menu.":"You'll confirm you're allowed to use the data once, then choose your file."}</div></div>
@@ -578,7 +579,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         const thin=rp===0||rp===1;
         const tone=thin?P.cyan:n===0?P.green:crit?P.crit:P.amber;
         const row=({rack,c})=>(
-          <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", cursor:"pointer", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
+          <div key={c.id} {...tap(()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id}))} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", cursor:"pointer", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
             <Dot s={thin?"warn":c.status}/><span style={{ fontFamily:F, color:P.frost, fontSize:14, minWidth:0 }}>{c.id} {c.name}</span>
             <div style={{ flex:1 }}/><span style={{ fontFamily:FM, color:thin?P.amber:sCol(c.status), fontSize:13 }}>{tx(c.cur)}</span><span style={{ fontSize:11.5, color:P.dim, fontFamily:FM }}>/ {tx(c.target)}</span><span style={{ color:P.dim }}>›</span>
           </div>);
@@ -586,9 +587,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
           <div style={{ background:tone+"12", border:`1px solid ${tone}55`, borderLeft:`3px solid ${tone}`, borderRadius:R, padding:"12px 15px", marginBottom:14 }}>
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6, flexWrap:"wrap" }}>
               <AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:tone, letterSpacing:.5 }}>{thin?"PUMPDOWN · FIRST LOOK":n===0?"PUMPDOWN · ALL CLEAR":"PUMPDOWN · NEEDS ATTENTION"}</span>
-              {thin && <span style={{ fontSize:10.5, fontFamily:F, letterSpacing:1, color:P.cyan, border:`1px solid ${P.cyan}66`, borderRadius:RB, padding:"1px 8px" }}>NOT ENOUGH DATA YET</span>}
+              {thin && <span style={{ fontSize:11, fontFamily:F, letterSpacing:1, color:P.cyan, border:`1px solid ${P.cyan}66`, borderRadius:RB, padding:"1px 8px" }}>NOT ENOUGH DATA YET</span>}
             </div>
-            {rp===0 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>No readings saved for this location yet. Import a controller report and I'll start watching it.</div>}
+            {rp===0 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>No readings saved for this location yet. Import a controller report to see where it stands.</div>}
             {rp===1 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>{n===0?"Everything reads in range on the one report so far. Import again later and I'll start spotting trends.":`I only have one report for this location, so I can't tell a real problem from a case that's in defrost or just got restocked. Here's what read warm. Import another report later and I'll know more, so don't panic yet.`}</div>}
             {!thin && n===0 && <div style={{ fontSize:13, color:P.txt, lineHeight:1.5 }}>Every case is in range{rp?` across ${rp} reports`:""}.</div>}
             {!thin && n>0 && <div style={{ fontSize:12.5, color:P.dim, marginBottom:2 }}>{crit>0?`${crit} critical`:""}{crit>0&&warn>0?", ":""}{warn>0?`${warn} warning`:""}{rp?` · based on ${rp} reports`:""}{aStore.lastReportAt?` · latest ${fmtAt(aStore.lastReportAt)}`:""}</div>}
@@ -604,11 +605,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {(()=>{ const cut=Date.now()-30*DAY; const cnt={}; alarms.filter(a=>a.storeId===aStore.id&&a.at>=cut&&a.caseId).forEach(a=>{ cnt[a.caseId]=(cnt[a.caseId]||0)+1; });
         const rep=Object.entries(cnt).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1]).slice(0,5);
         return rep.length>0 && <div style={{ ...card, padding:"12px 15px", marginBottom:14 }}><div style={{ fontFamily:F, fontWeight:600, fontSize:12, letterSpacing:1.2, color:P.amber, marginBottom:8 }}>REPEAT ALARMS · LAST 30 DAYS</div>{rep.map(([id,n])=><div key={id} style={{ display:"flex", justifyContent:"space-between", fontSize:13, color:P.frost, padding:"3px 0" }}><span>{id}</span><span style={{ fontFamily:FM, color:P.amber }}>×{n}</span></div>)}</div>; })()}
-      {aStore.racks.length>0 && <div style={head}>RACKS</div>}
+      {aStore.racks.length>0 && <div role="heading" aria-level={2} style={head}>RACKS</div>}
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:12 }}>
         {aStore.racks.map(r=>{ const down=r.comps.filter(c=>!c.on); const bad=r.cases.some(c=>c.status==="crit");
           return (
-            <div key={r.id} onClick={()=>go({screen:"rack",storeId:aStore.id,rackId:r.id})} className="glow" style={{ ...card, borderLeft:`4px solid ${down.length||bad?P.crit:P.green}`, padding:14, cursor:"pointer" }}>
+            <div key={r.id} {...tap(()=>go({screen:"rack",storeId:aStore.id,rackId:r.id}))} className="glow" style={{ ...card, borderLeft:`4px solid ${down.length||bad?P.crit:P.green}`, padding:14, cursor:"pointer" }}>
               <div style={{ fontFamily:F, fontWeight:600, fontSize:16, color:P.frost, letterSpacing:.5 }}>{r.name}</div>
               <div style={{ fontSize:12, color:P.dim, marginTop:3 }}>{new Set(r.cases.map(c=>c.sys)).size} system(s) · {r.cases.length} case{r.cases.length===1?"":"s"}</div>
               <div style={{ display:"flex", gap:6, marginTop:10, flexWrap:"wrap" }}>
@@ -621,10 +622,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ); })}
       </div>
       {(aStore.rtus||[]).length>0 && <>
-        <div style={head}>ROOFTOP UNITS</div>
+        <div role="heading" aria-level={2} style={head}>ROOFTOP UNITS</div>
         <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))", gap:11 }}>
           {aStore.rtus.map(u=>(
-            <div key={u.id} onClick={()=>go({screen:"rtu",storeId:aStore.id,rtuId:u.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(u.status)}`, padding:13, cursor:"pointer" }}>
+            <div key={u.id} {...tap(()=>go({screen:"rtu",storeId:aStore.id,rtuId:u.id}))} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(u.status)}`, padding:13, cursor:"pointer" }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{u.name}</span><Dot s={u.status}/></div>
               <div style={{ fontSize:12, color:P.dim, marginTop:5 }}>{u.type} · {u.location}</div>
               {u.note && <div style={{ fontSize:11.5, color:P.amber, marginTop:5 }}>{u.note}</div>}
@@ -632,20 +633,20 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ))}
         </div>
       </>}
-      <div style={{ ...head, marginTop:22 }}>NOTES</div>
+      <div role="heading" aria-level={2} style={{ ...head, marginTop:22 }}>NOTES</div>
       <div style={{ ...card, padding:14, marginBottom:14 }}>
         {notes.length===0 && <div style={{ fontSize:12.5, color:P.pewter, marginBottom:10 }}>No notes yet. Leave one for whoever covers this location next.</div>}
         {notes.map(n=>(
           <div key={n.id} style={{ padding:"8px 0", borderBottom:`1px solid ${P.line}` }}>
-            <div style={{ display:"flex", justifyContent:"space-between", fontSize:11.5, color:P.dim }}><span><span style={{ color:n.authorId===profile.id?P.cyan:P.pink }}>{nameOf(n.authorId)}</span> · {fmtAt(n.at)}</span>{n.authorId===profile.id && <button onClick={async()=>{ try{ await deleteNote(n.id); refreshStoreExtras(); }catch(e){} }} style={{ background:"none", border:"none", color:P.pewter, cursor:"pointer", fontSize:11.5 }}>delete</button>}</div>
+            <div style={{ display:"flex", justifyContent:"space-between", fontSize:11.5, color:P.dim }}><span><span style={{ color:n.authorId===profile.id?P.cyan:P.pink }}>{nameOf(n.authorId)}</span> · {fmtAt(n.at)}</span>{n.authorId===profile.id && <button onClick={async()=>{ try{ await deleteNote(n.id); refreshStoreExtras(); }catch(e){} }} style={{ background:"none", border:"none", color:P.pewter, cursor:"pointer", fontSize:12, textDecoration:"underline" }}>Delete note</button>}</div>
             <div style={{ fontSize:13.5, color:P.frost, marginTop:3, whiteSpace:"pre-line" }}>{n.body}</div>
           </div>))}
         <div style={{ display:"flex", gap:8, marginTop:10 }}>
-          <input style={inp} value={noteText} onChange={e=>setNoteText(e.target.value)} placeholder="Add a note…" onKeyDown={e=>{ if(e.key==="Enter"&&noteText.trim()){ addNote(aStore.id,noteText).then(()=>{ setNoteText(""); refreshStoreExtras(); }).catch(x=>alert(x.message)); } }}/>
-          <button onClick={()=>{ if(!noteText.trim()) return; addNote(aStore.id,noteText).then(()=>{ setNoteText(""); refreshStoreExtras(); }).catch(x=>alert(x.message)); }} style={primary}>Post</button>
+          <input style={inp} value={noteText} onChange={e=>setNoteText(e.target.value)} aria-label="Add a note" placeholder="Add a note…" onKeyDown={e=>{ if(e.key==="Enter"&&noteText.trim()){ addNote(aStore.id,noteText).then(()=>{ setNoteText(""); refreshStoreExtras(); }).catch(x=>alert(x.message)); } }}/>
+          <button onClick={()=>{ if(!noteText.trim()) return; addNote(aStore.id,noteText).then(()=>{ setNoteText(""); refreshStoreExtras(); }).catch(x=>alert(x.message)); }} style={{ ...primary, whiteSpace:"nowrap" }}>Post note</button>
         </div>
       </div>
-      <div style={head}>ACTIVITY</div>
+      <div role="heading" aria-level={2} style={head}>ACTIVITY</div>
       <div style={{ ...card, padding:"6px 14px", marginBottom:14 }}>
         {audit.length===0 && <div style={{ fontSize:12.5, color:P.pewter, padding:"8px 0" }}>No changes logged yet.</div>}
         {audit.map(a=>(
@@ -659,7 +660,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ? <button onClick={()=>setConfirmDel(true)} style={{ ...ghost, color:P.crit }}>Delete this location</button>
           : <div style={{ ...card, padding:15, borderColor:P.crit+"66" }}>
               <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? This can't be undone.</div>
-              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:P.crit }}>Yes, delete</button></div>
+              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C" }}>Yes, delete this location</button></div>
             </div>}
       </div>
     </Wrap>
@@ -669,21 +670,21 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const list=flagCases(aStore); const crit=list.filter(x=>x.c.status==="crit"); const warn=list.filter(x=>x.c.status!=="crit");
     const rp=aStore.reports; const thin=rp===0||rp===1;
     const row=({rack,c})=>(
-      <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"11px 13px", marginBottom:8, borderLeft:`3px solid ${sCol(c.status)}`, cursor:"pointer" }}>
+      <div key={c.id} {...tap(()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id}))} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"11px 13px", marginBottom:8, borderLeft:`3px solid ${sCol(c.status)}`, cursor:"pointer" }}>
         <Dot s={c.status}/>
         <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{dx(Math.round((c.cur-c.target)*10)/10)} from target{anOf(c)?.loaded?` · ${anOf(c).label.toLowerCase()}`:""}</div></div>
-        <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{tx(c.cur)}</div><div style={{ fontSize:10.5, color:P.dim, fontFamily:FM }}>target {tx(c.target)}</div></div>
+        <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{tx(c.cur)}</div><div style={{ fontSize:11, color:P.dim, fontFamily:FM }}>target {tx(c.target)}</div></div>
         <span style={{ color:P.dim }}>›</span>
       </div>);
     return (
       <Wrap>
         <Crumb path={[aStore.name,"Issues"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Outstanding issues · {list.length}</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Outstanding issues · {list.length}</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{aStore.name}{rp?` · based on ${rp} reports`:""}{aStore.lastReportAt?` · latest ${fmtAt(aStore.lastReportAt)}`:""}</div>
         {thin && <div style={{ background:P.cyan+"12", border:`1px solid ${P.cyan}55`, borderRadius:R, padding:"11px 14px", marginBottom:14, fontSize:13, color:P.txt, lineHeight:1.5 }}>Only {rp===0?"no":"one"} report so far, so this isn't enough to call anything a real problem. Import again later and I'll know more.</div>}
         {list.length===0 && <div style={{ ...card, padding:"22px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>Nothing outstanding right now.</div>}
-        {crit.length>0 && <><div style={head}>CRITICAL · {crit.length}</div>{crit.map(row)}</>}
-        {warn.length>0 && <><div style={{ ...head, marginTop:crit.length?14:0 }}>WARNING · {warn.length}</div>{warn.map(row)}</>}
+        {crit.length>0 && <><div role="heading" aria-level={2} style={head}>CRITICAL · {crit.length}</div>{crit.map(row)}</>}
+        {warn.length>0 && <><div role="heading" aria-level={2} style={{ ...head, marginTop:crit.length?14:0 }}>WARNING · {warn.length}</div>{warn.map(row)}</>}
       </Wrap>
     );
   };
@@ -692,15 +693,15 @@ export default function App({ profile, onSignOut, refreshProfile }){
     <Wrap>
       <Crumb path={["Add location"]} onBack={back}/>
       <div style={{ ...card, padding:18 }}>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:node.ownerId?4:14 }}>Add a location</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:node.ownerId?4:14 }}>Add a location</div>
         {node.ownerId && <div style={{ fontSize:12.5, color:P.cyan, marginBottom:14 }}>For {nameOf(node.ownerId)}</div>}
         <div style={{ display:"grid", gap:12 }}>
-          <div><label style={lbl}>Name</label><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
-          <div><label style={lbl}>Location # (optional)</label><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
-          <div><label style={lbl}>Address (optional)</label><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
-          <div><label style={lbl}>Controller / system manager</label>
+          <div><Lab>Name</Lab><input style={inp} value={newLoc.name} onChange={e=>setNewLoc(f=>({...f,name:e.target.value}))} placeholder="e.g. Jane Doe Market"/></div>
+          <div><Lab>Location # (optional)</Lab><input style={inp} value={newLoc.number} onChange={e=>setNewLoc(f=>({...f,number:e.target.value}))} placeholder="#001"/></div>
+          <div><Lab>Address (optional)</Lab><input style={inp} value={newLoc.address} onChange={e=>setNewLoc(f=>({...f,address:e.target.value}))} placeholder="123 Main St, Anytown, ST 00000"/></div>
+          <div><Lab>Controller / system manager</Lab>
             <select style={{ ...inp, appearance:"auto" }} value={newLoc.controller} onChange={e=>setNewLoc(f=>({...f,controller:e.target.value}))}>{CONTROLLER_GROUPS.map(([g,list])=><optgroup key={g} label={g} style={OPT}>{list.map(c=><option key={c} value={c} style={OPT}>{c}</option>)}</optgroup>)}</select></div>
-          {locErr && <div style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
+          {locErr && <div role="alert" style={{ color:P.crit, fontSize:13 }}>{locErr}</div>}
           <button onClick={submitLoc} disabled={locBusy} style={{ ...primary, padding:"12px 16px", opacity:locBusy?.6:1 }}>{locBusy?"Adding…":"Add location"}</button>
         </div>
       </div>
@@ -716,6 +717,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const credit=Number(profile?.ai_credit_micro)||0;
     const seats=Number(profile?.stripe_seats)||0;
     const waitProfile=async(cond)=>{ for(let i=0;i<10;i++){ const p=await refreshProfile?.(); if(p&&cond(p)) return true; await new Promise(r=>setTimeout(r,1200)); } return false; };
+    const endDate=fmt(st==="trialing"?profile?.trial_ends_at:profile?.period_end);
+    const [okBox,setOkBox]=[renewOk,setRenewOk];
     const run=async(key,fn,keepBusy)=>{ setPlanMsg(""); setBBusy(key); try{ await fn(); }catch(e){ setPlanMsg(e.message||"Something went wrong."); keepBusy=false; } if(!keepBusy) setBBusy(""); };
     const toStripe=(key,action,extra)=>run(key,async()=>{ const r=await billingCall(action,extra); window.location.href=r.url; },true);
     const pick=async(p)=>{
@@ -727,56 +730,64 @@ export default function App({ profile, onSignOut, refreshProfile }){
     };
     const switchPlan=(p)=>{
       if(p.limit!=null && stores.length>p.limit){ setPlanMsg(`You have ${stores.length} locations and ${p.name} allows ${p.limit}. Remove some first.`); return; }
-      run("plan:"+p.id,async()=>{ await billingCall("change_plan",{ plan:p.id }); const ok=await waitProfile(x=>x.plan===p.id); await reload(); setPlanMsg(ok?`Switched to ${p.name}. The price difference is prorated on your next invoice.`:"Your change was sent. It can take a minute to show up here."); });
+      const up=Number(p.price)>Number(planById(cur)?.price||0);
+      const how=st==="trialing"?"Nothing is charged now. The new price starts when your free trial ends.":up?"The price difference for the rest of this billing period is charged to your card now.":"The unused part of your current package comes off your next invoice.";
+      if(!window.confirm(`Switch to ${p.name} for $${p.price} a month, plus tax where required?\n\n${how}\n\nIt renews automatically every month until you cancel.`)) return;
+      run("plan:"+p.id,async()=>{ await billingCall("change_plan",{ plan:p.id }); const ok=await waitProfile(x=>x.plan===p.id); await reload(); setPlanMsg(ok?`Switched to ${p.name}. ${st==="trialing"?"The new price starts when your trial ends.":up?"The price difference was charged to your card.":"The unused part comes off your next invoice."}`:"Your change was sent. It can take a minute to show up here."); });
     };
-    const setSeats=(n)=>run("seats",async()=>{ await billingCall("seats",{ qty:n }); const ok=await waitProfile(x=>(Number(x.stripe_seats)||0)===n); await reload(); setPlanMsg(ok?"":"Your change was sent. It can take a minute to show up here."); });
+    const renewal=(turnOff)=>run("renewal",async()=>{ await billingCall(turnOff?"cancel":"resume"); await waitProfile(x=>!!x.cancel_at_end===turnOff); setPlanMsg(turnOff?`Your subscription is canceled and won't renew.${endDate?` You keep access until ${endDate}.`:""}${st==="trialing"?" You won't be charged for the trial.":""}`:"Your subscription is back on and will renew as normal."); });
+    const setSeats=(n)=>{ const add=n>seats; if(add&&!window.confirm(`Add an extra technician seat for $${SEAT_PRICE} a month, plus tax where required?\n\n${st==="trialing"?"Nothing is charged now. It starts when your free trial ends.":"The price for the rest of this billing period is charged to your card now."}\n\nIt renews every month until you remove it or cancel.`)) return; run("seats",async()=>{ await billingCall("seats",{ qty:n }); const ok=await waitProfile(x=>(Number(x.stripe_seats)||0)===n); await reload(); setPlanMsg(ok?"":"Your change was sent. It can take a minute to show up here."); }); };
     const statusLine=st==="trialing"?`Free trial${profile.trial_ends_at?` · ends ${fmt(profile.trial_ends_at)}`:""}`:st==="active"?`Active${profile.period_end?` · ${profile.cancel_at_end?"ends":"renews"} ${fmt(profile.period_end)}`:""}`:st==="past_due"?"Payment failed. Update your card.":st==="canceled"?"Canceled":"No subscription yet";
     return (
       <Wrap>
         <Crumb path={["Package"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Your package</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Your package</div>
         {comped
           ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${P.green}`, fontSize:13, color:P.txt }}><b style={{ color:P.green }}>FREE ACCESS</b> · You have the {planById(cur)?.name||"current"} package at no charge. To change it, email {CONTACT_EMAIL}.</div>
           : live
             ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${st==="past_due"||st==="canceled"?P.crit:P.cyan}`, display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
                 <div style={{ flex:1, minWidth:180 }}><div style={{ fontFamily:F, fontSize:11, letterSpacing:1, color:P.pewter }}>STATUS</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{statusLine}</div></div>
-                {profile?.stripe_customer_id && <button disabled={!!bBusy} onClick={()=>toStripe("portal","portal")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="portal"?"Opening…":"Manage billing"}</button>}
+                {profile?.stripe_customer_id && <button disabled={!!bBusy} onClick={()=>toStripe("portal","portal")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="portal"?"Opening…":"Manage card and invoices"}</button>}
+                {hasSub && (profile?.cancel_at_end
+                  ? <button disabled={!!bBusy} onClick={()=>renewal(false)} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="renewal"?"Saving…":"Keep my subscription"}</button>
+                  : <button disabled={!!bBusy} onClick={()=>renewal(true)} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="renewal"?"Canceling…":"Cancel subscription"}</button>)}
               </div>
             : <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Beta: switching is free while we test. Billing turns on at launch.</div>}
+        {live && !hasSub && !comped && <div style={{ marginBottom:14 }}><RenewConsent checked={okBox} onChange={setOkBox} trial={!profile?.trial_used}/></div>}
         <div style={{ display:"grid", gap:12 }}>
           {PLANS.map(p=>{ const col=PLAN_COLORS[p.id]; const on=p.id===cur && (comped||hasSub||!live); return (
-            <div key={p.id} style={{ ...card, padding:16, borderLeft:`4px solid ${col}`, borderColor:on?col:undefined }}>
+            <div key={p.id} style={{ ...card, padding:16, ...(on?{ border:`1px solid ${col}` }:{}), borderLeft:`4px solid ${col}` }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:17, color:P.frost }}>{p.name}</span><span style={{ fontFamily:FM, color:col }}>${p.price}/mo</span></div>
               <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>{p.storesNote} · {p.seats} · AI assistant included</div>
               {on ? <span style={badge(col)}>CURRENT PLAN</span> : comped ? null
                 : !live ? <button disabled={!!planBusy} onClick={()=>pick(p)} style={{ ...primary, opacity:planBusy?.6:1 }}>{planBusy===p.id?"Switching…":`Switch to ${p.name}`}</button>
                 : hasSub ? <button disabled={!!bBusy||st==="past_due"} onClick={()=>switchPlan(p)} style={{ ...primary, opacity:(bBusy||st==="past_due")?.6:1 }}>{bBusy==="plan:"+p.id?"Switching…":`Switch to ${p.name}`}</button>
-                : <button disabled={!!bBusy} onClick={()=>toStripe("co:"+p.id,"checkout",{ plan:p.id })} style={{ ...primary, opacity:bBusy?.6:1 }}>{bBusy==="co:"+p.id?"Opening checkout…":profile?.trial_used?`Subscribe to ${p.name}`:"Start 7-day free trial"}</button>}
+                : <button disabled={!!bBusy} onClick={()=>{ if(!okBox){ setPlanMsg("Tick the box above to agree to the monthly charge first."); return; } toStripe("co:"+p.id,"checkout",{ plan:p.id, autorenew_ok:true }); }} style={{ ...primary, opacity:bBusy||!okBox?.6:1 }}>{bBusy==="co:"+p.id?"Opening checkout…":profile?.trial_used?`Subscribe to ${p.name}`:"Start 7-day free trial"}</button>}
             </div>); })}
         </div>
         {hasSub && !comped && ["supervisor","contractor"].includes(cur) && <div style={{ ...card, padding:15, marginTop:14 }}>
           <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>Extra technician seats</div>
-          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${SEAT_PRICE}/month each, added to your plan and prorated. You're paying for {seats} extra.</div>
+          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${SEAT_PRICE}/month each plus tax where required, added to your monthly subscription until you remove them. A new seat is charged for the rest of the billing period right away. You're paying for {seats} extra.</div>
           <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-            <button disabled={!!bBusy||seats<=0||st==="past_due"} onClick={()=>setSeats(seats-1)} style={{ ...ghost, padding:"6px 14px", opacity:(bBusy||seats<=0)?.5:1 }}>−</button>
+            <button disabled={!!bBusy||seats<=0||st==="past_due"} aria-label="Remove one extra technician seat" onClick={()=>setSeats(seats-1)} style={{ ...ghost, padding:"6px 14px", opacity:(bBusy||seats<=0)?.5:1 }}>−</button>
             <span style={{ fontFamily:FM, fontSize:18, color:P.frost, minWidth:28, textAlign:"center" }}>{bBusy==="seats"?"…":seats}</span>
-            <button disabled={!!bBusy||seats>=25||st==="past_due"} onClick={()=>setSeats(seats+1)} style={{ ...ghost, padding:"6px 14px", opacity:bBusy?.5:1 }}>+</button>
+            <button disabled={!!bBusy||seats>=25||st==="past_due"} aria-label="Add one extra technician seat" onClick={()=>setSeats(seats+1)} style={{ ...ghost, padding:"6px 14px", opacity:bBusy?.5:1 }}>+</button>
           </div>
         </div>}
         {live && !!cur && ["active","trialing"].includes(st) && !profile?.parent_id && <div style={{ ...card, padding:15, marginTop:14 }}>
           <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>More AI</div>
-          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${TOPUP_PRICE} one time adds about {TOPUP_ANSWERS} more answers for your whole team. It's used after your monthly allowance runs out and it doesn't reset.{credit>0?` Left now: about ${Math.round(credit/22000)} answers.`:""}</div>
+          <div style={{ fontSize:12.5, color:P.dim, margin:"4px 0 10px" }}>${TOPUP_PRICE} plus tax where required, one time, not a subscription. Adds about {TOPUP_ANSWERS} more answers for your whole team (an estimate: longer questions use more). Non-refundable. It's used after your monthly allowance runs out and it doesn't reset.{credit>0?` Left now: about ${Math.round(credit/22000)} answers.`:""}</div>
           <button disabled={!!bBusy} onClick={()=>toStripe("topup","topup")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="topup"?"Opening checkout…":`Add AI · $${TOPUP_PRICE}`}</button>
         </div>}
         {!comped && <div style={{ ...card, padding:14, marginTop:14 }}>
-          <label style={lbl}>Have a promo code?</label>
+          <Lab>Have a promo code?</Lab>
           <div style={{ display:"flex", gap:8 }}>
             <input style={inp} value={promoCode} onChange={e=>setPromoCode(e.target.value)} placeholder="PD-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off"/>
             <button disabled={promoBusy||promoCode.trim().length<4} onClick={async()=>{ setPromoBusy(true); setPlanMsg(""); const { error }=await supabase.rpc("redeem_code",{ p_code:promoCode }); if(error){ setPlanMsg(error.message); setPromoBusy(false); return; } setPromoCode(""); await refreshProfile?.(); await reload(); setPromoBusy(false); back(); }} style={{ ...primary, whiteSpace:"nowrap", opacity:(promoBusy||promoCode.trim().length<4)?.5:1 }}>{promoBusy?"Checking…":"Apply"}</button>
           </div>
         </div>}
-        {live && <div style={{ fontSize:11.5, color:P.pewter, marginTop:12 }}>Payments are handled by Stripe. We never see your card number. Cancel anytime from Manage billing. <a href="/terms.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Terms</a></div>}
-        {planMsg && <div style={{ color:/^(Switched|Your change)/.test(planMsg)?P.cyan:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
+        {live && <div style={{ fontSize:11.5, color:P.pewter, marginTop:12 }}>Prices are in US dollars, plus tax where required. Payments are handled by Stripe, and we never see your full card number. To cancel, tap Cancel subscription above. <a href="/terms.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Terms</a> · <a href="/refunds.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Refunds and cancellation</a></div>}
+        {planMsg && <div role="status" style={{ color:/^(Switched|Your change|Your subscription)/.test(planMsg)?P.cyan:P.crit, fontSize:13, marginTop:12 }}>{planMsg}</div>}
       </Wrap>
     );
   };
@@ -797,9 +808,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const childrenOf=id=>team.filter(m=>m.parent_id===id);
     const pendingOf=id=>pend.filter(i=>{ const inv=i.inviterId||me.id; const u=i.underId&&byId[i.underId]&&byId[i.underId].parent_id===inv?i.underId:inv; return u===id; });
     const roots=team.filter(m=>!m.parent_id||!byId[m.parent_id]);
-    const chip=(txt,col)=><span style={{ fontSize:10, fontFamily:F, letterSpacing:.8, color:col, border:`1px solid ${col}66`, background:col+"14", borderRadius:RB, padding:"1px 8px" }}>{txt}</span>;
+    const chip=(txt,col)=><span style={{ fontSize:11, fontFamily:F, letterSpacing:.8, color:col, border:`1px solid ${col}66`, background:col+"14", borderRadius:RB, padding:"1px 8px" }}>{txt}</span>;
     const bubble=m=>{ const n=countStores(m.id); const col=PLAN_COLORS[m.role]||P.cyan; return (
-      <div onClick={()=>go({screen:"member",memberId:m.id})} className="glow" style={{ ...card, width:136, minHeight:128, padding:"12px 8px 10px", display:"flex", flexDirection:"column", alignItems:"center", gap:5, cursor:"pointer", textAlign:"center", borderTop:`3px solid ${col}`, boxShadow:m.id===me.id?`0 0 0 1px ${col}77`:undefined }}>
+      <div {...tap(()=>go({screen:"member",memberId:m.id}))} className="glow" style={{ ...card, width:136, minHeight:128, padding:"12px 8px 10px", display:"flex", flexDirection:"column", alignItems:"center", gap:5, cursor:"pointer", textAlign:"center", borderTop:`3px solid ${col}`, boxShadow:m.id===me.id?`0 0 0 1px ${col}77`:undefined }}>
         <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:13, color:P.bg0, background:`linear-gradient(135deg, ${col}, ${P.pink})` }}>{m.username.slice(0,2).toUpperCase()}</div>
         <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{m.username}{m.id===me.id?" (you)":""}</div>
         <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[m.role]||"Member"}{(m.relation==="me"||m.relation==="below")?` · ${n} location${n===1?"":"s"}`:""}</div>
@@ -810,7 +821,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         <div style={{ width:40, height:40, borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.dim, border:`1px dashed ${P.lineLt}` }}>?</div>
         <div style={{ fontFamily:F, fontWeight:600, color:P.frost, fontSize:13.5, wordBreak:"break-word" }}>{i.label||"Invited"}</div>
         <div style={{ fontSize:11.5, color:P.dim }}>{ROLE_LABEL[i.role]}</div>
-        {i.sentTo && <div style={{ fontSize:10.5, color:P.pewter, wordBreak:"break-all" }}>Sent to {i.sentTo}</div>}
+        {i.sentTo && <div style={{ fontSize:11, color:P.pewter, wordBreak:"break-all" }}>Sent to {i.sentTo}</div>}
         <div style={{ flex:1 }}/>{chip("PENDING",P.amber)}
         <button onClick={async()=>{ try{ await revokeInvite(i.code); setInvites(await loadInvites()); }catch(e){} }} style={{ background:"none", border:"none", color:P.dim, fontSize:11, cursor:"pointer", textDecoration:"underline", fontFamily:F }}>Cancel invite</button>
       </div>);
@@ -824,10 +835,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
     return (
       <Wrap>
         <Crumb path={["Team"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Team</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Team</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>{(canSup||canTech)?(me?.role==="contractor"?"Your supervisors and technicians, and the locations they maintain.":"Your technicians and the locations they maintain.")+(pl?` Your package: ${pl.seats}.`:""):"The people above you and the technicians beside you. You can see names and roles only."}</div>
         {joinReqs.length>0 && <>
-          <div style={head}>JOIN REQUESTS · {joinReqs.length}</div>
+          <div role="heading" aria-level={2} style={head}>JOIN REQUESTS · {joinReqs.length}</div>
           {joinReqs.map(r=>{ const ovr=(r.over||[]); const busy=joinBusy===r.id; const lab={ locations:"locations", circuits:"circuits", supervisors:"supervisor seats", technicians:"technician seats" };
             const run=async(fn,done)=>{ setJoinBusy(r.id); setJoinMsg(""); try{ await fn(); if(done) setJoinMsg(done); }catch(e){ setJoinMsg(e.message||"Something went wrong."); } await loadReqs(); setJoinBusy(""); };
             return <div key={r.id} style={{ ...card, padding:15, marginBottom:12, borderLeft:`4px solid ${P.amber}` }}>
@@ -847,21 +858,21 @@ export default function App({ profile, onSignOut, refreshProfile }){
               </div>
             </div>; })}
         </>}
-        {joinMsg && <div style={{ fontSize:13, color:P.cyan, marginBottom:12 }}>{joinMsg}</div>}
+        {joinMsg && <div role="status" style={{ fontSize:13, color:P.cyan, marginBottom:12 }}>{joinMsg}</div>}
         <div id="team-tree" style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:6 }}>{roots.map(tree)}</div>
-        {(canSup||canTech) && <><div style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
+        {(canSup||canTech) && <><div role="heading" aria-level={2} style={{ ...head, marginTop:18 }}>INVITE SOMEONE</div>
         <div style={{ ...card, padding:15, marginBottom:14 }}>
-          <label style={lbl}>Who is this for? (optional)</label>
+          <Lab>Who is this for? (optional)</Lab>
           <input style={inp} value={invLabel} onChange={e=>setInvLabel(e.target.value)} placeholder="e.g. Johnny Appleseed"/>
           {me?.role==="contractor" && team.some(x=>x.relation==="below"&&x.role==="supervisor") && <div style={{ marginTop:12 }}>
-            <label style={lbl}>A technician reports to</label>
+            <Lab>A technician reports to</Lab>
             <select style={{ ...inp, appearance:"auto" }} value={invUnder} onChange={e=>setInvUnder(e.target.value)}><option value="" style={OPT}>Me</option>{team.filter(x=>x.relation==="below"&&x.role==="supervisor").map(x=><option key={x.id} value={x.id} style={OPT}>{x.username}</option>)}</select>
           </div>}
           <div style={{ display:"flex", gap:9, marginTop:12, flexWrap:"wrap" }}>
             {canTech && <button disabled={!!invBusy} onClick={()=>make("technician")} style={{ ...primary, opacity:invBusy?.6:1 }}>{invBusy==="technician"?"Creating…":"+ Invite technician"}</button>}
             {canSup && <button disabled={!!invBusy} onClick={()=>make("supervisor")} style={{ ...ghost, opacity:invBusy?.6:1 }}>{invBusy==="supervisor"?"Creating…":"+ Invite supervisor"}</button>}
           </div>
-          {invMsg && <div style={{ color:P.crit, fontSize:13, marginTop:10 }}>{invMsg}</div>}
+          {invMsg && <div role="alert" style={{ color:P.crit, fontSize:13, marginTop:10 }}>{invMsg}</div>}
           {freshInvite && (()=>{ const L=link(freshInvite.code);
             const msg=`${profile?.username||"Your teammate"} invited you to Pumpdown Refrigeration. Create your account here: ${L}`;
             const phone=invPhone.replace(/[^\d+]/g,"");
@@ -870,17 +881,17 @@ export default function App({ profile, onSignOut, refreshProfile }){
             const sendMail=async()=>{ setInvSend("email"); setInvSendMsg(""); const r=await sendInviteEmail(freshInvite.code,invEmail); setInvSend(""); if(r.ok){ setInvSendMsg(`Sent to ${invEmail.trim()} ✓`); setInvEmail(""); try{ setInvites(await loadInvites()); }catch(e){} } else setInvSendMsg(r.message); };
             return <div style={{ marginTop:14, padding:12, background:"#0A0818", border:`1px solid ${P.cyan}55`, borderRadius:RB }}>
               <div style={{ fontSize:12, color:P.dim, marginBottom:10 }}>Invite ready for your new {freshInvite.role}. The link works once and expires in 7 days. Send it however you like:</div>
-              <label style={lbl}>Email it</label>
+              <Lab>Email it</Lab>
               <div style={{ display:"flex", gap:8, marginBottom:10 }}>
                 <input style={inp} type="email" inputMode="email" autoCapitalize="none" value={invEmail} onChange={e=>{ setInvEmail(e.target.value); setInvSendMsg(""); }} placeholder="name@example.com"/>
                 <button disabled={invSend==="email"||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(invEmail.trim())} onClick={sendMail} style={{ ...primary, whiteSpace:"nowrap", opacity:(invSend==="email"||!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(invEmail.trim()))?.5:1 }}>{invSend==="email"?"Sending…":"Send"}</button>
               </div>
-              <label style={lbl}>Text it</label>
+              <Lab>Text it</Lab>
               <div style={{ display:"flex", gap:8, marginBottom:10 }}>
                 <input style={inp} type="tel" inputMode="tel" value={invPhone} onChange={e=>setInvPhone(e.target.value)} placeholder="Phone number (optional)"/>
                 <a href={smsHref} style={{ ...primary, textDecoration:"none", whiteSpace:"nowrap", display:"inline-flex", alignItems:"center" }}>Open texts</a>
               </div>
-              {invSendMsg && <div style={{ fontSize:12.5, color:invSendMsg.startsWith("Sent")?P.green:P.amber, marginBottom:10 }}>{invSendMsg}</div>}
+              {invSendMsg && <div role="status" style={{ fontSize:12.5, color:invSendMsg.startsWith("Sent")?P.green:P.amber, marginBottom:10 }}>{invSendMsg}</div>}
               <div style={{ fontFamily:FM, fontSize:12, color:P.cyan, wordBreak:"break-all", marginBottom:8 }}>{L}</div>
               <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
                 <button onClick={async()=>{ try{ await navigator.clipboard.writeText(L); setCopied(true); }catch(e){ setCopied(false); } }} style={seg(true)}>{copied?"Copied ✓":"Copy link"}</button>
@@ -903,17 +914,17 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <Wrap>
         <Crumb path={["Team",m.username]} onBack={back}/>
         <div style={{ ...card, padding:15, marginBottom:14 }}>
-          <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost }}>{m.username}</div>
+          <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost }}>{m.username}</div>
           <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{ROLE_LABEL[m.role]||"Member"}{m.relation==="me"?" · you":""}</div>
         </div>
-        {kids.length>0 && <><div style={head}>REPORTS TO {m.username.toUpperCase()}</div>
-          {kids.map(k=><div key={k.id} onClick={()=>go({screen:"member",memberId:k.id})} className="glow" style={{ ...card, padding:"11px 13px", marginBottom:8, cursor:"pointer", display:"flex", justifyContent:"space-between" }}><span style={{ color:P.frost }}>{k.username} <span style={{ color:P.dim, fontSize:12 }}>· {ROLE_LABEL[k.role]}</span></span><span style={{ color:P.dim }}>›</span></div>)}</>}
+        {kids.length>0 && <><div role="heading" aria-level={2} style={head}>REPORTS TO {m.username.toUpperCase()}</div>
+          {kids.map(k=><div key={k.id} {...tap(()=>go({screen:"member",memberId:k.id}))} className="glow" style={{ ...card, padding:"11px 13px", marginBottom:8, cursor:"pointer", display:"flex", justifyContent:"space-between" }}><span style={{ color:P.frost }}>{k.username} <span style={{ color:P.dim, fontSize:12 }}>· {ROLE_LABEL[k.role]}</span></span><span style={{ color:P.dim }}>›</span></div>)}</>}
         {profile?.role==="contractor" && m.relation==="below" && m.role==="technician" && (()=>{
           const opts=[{ id:profile.id, name:"Me" }, ...team.filter(x=>x.relation==="below"&&x.role==="supervisor").map(x=>({ id:x.id, name:x.username }))].filter(o=>o.id!==m.parent_id);
           if(!opts.length) return null;
           const pick=moveTo&&opts.some(o=>o.id===moveTo)?moveTo:opts[0].id;
           return <div style={{ ...card, padding:14, marginBottom:14 }}>
-            <label style={lbl}>Reports to {team.find(x=>x.id===m.parent_id)?.id===profile.id?"you":(team.find(x=>x.id===m.parent_id)?.username||"")}. Move under</label>
+            <Lab>Reports to {team.find(x=>x.id===m.parent_id)?.id===profile.id?"you":(team.find(x=>x.id===m.parent_id)?.username||"")}. Move under</Lab>
             <div style={{ display:"flex", gap:8 }}>
               <select style={{ ...inp, appearance:"auto" }} value={pick} onChange={e=>setMoveTo(e.target.value)}>{opts.map(o=><option key={o.id} value={o.id} style={OPT}>{o.name}</option>)}</select>
               <button disabled={moveBusy} onClick={async()=>{ setMoveBusy(true); setMoveMsg(""); try{ await moveMember(m.id,pick); await reload(); setMoveMsg("Moved."); }catch(e){ setMoveMsg(e.message||"Couldn't move them."); } setMoveBusy(false); }} style={{ ...primary, whiteSpace:"nowrap", opacity:moveBusy?.6:1 }}>{moveBusy?"Moving…":"Move"}</button>
@@ -935,12 +946,12 @@ export default function App({ profile, onSignOut, refreshProfile }){
         </div>}
         {!(m.relation==="me"||m.relation==="below") && <div style={{ ...card, padding:"14px 16px", color:P.dim, fontSize:13 }}>Read only. You can see this person's name and role. Their locations aren't shared with you.</div>}
         {(m.relation==="me"||m.relation==="below") && <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
-          <div style={head}>LOCATIONS · {theirs.length}</div>
+          <div role="heading" aria-level={2} style={head}>LOCATIONS · {theirs.length}</div>
           <button onClick={()=>go({screen:"addloc",ownerId:m.id})} style={{ ...primary, padding:"6px 13px", marginBottom:8 }}>+ Add location</button>
         </div>}
         {(m.relation==="me"||m.relation==="below") && theirs.length===0 && <div style={{ ...card, padding:"20px 16px", textAlign:"center", color:P.dim, fontSize:13 }}>No locations yet.</div>}
         <div style={{ display:"grid", gap:10 }}>
-          {(m.relation==="me"||m.relation==="below") && theirs.map(s=>{ const f=flags(s); return <div key={s.id} onClick={()=>go({screen:"store",storeId:s.id})} className="glow" style={{ ...card, padding:"12px 14px", cursor:"pointer", borderLeft:`4px solid ${f.crit?P.crit:f.warn?P.amber:P.green}`, display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{s.name} <span style={{ color:P.dim, fontSize:12 }}>{s.number}</span></span><span style={{ fontSize:12, color:P.dim }}>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"nominal"}</span></div>; })}
+          {(m.relation==="me"||m.relation==="below") && theirs.map(s=>{ const f=flags(s); return <div key={s.id} {...tap(()=>go({screen:"store",storeId:s.id}))} className="glow" style={{ ...card, padding:"12px 14px", cursor:"pointer", borderLeft:`4px solid ${f.crit?P.crit:f.warn?P.amber:P.green}`, display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{s.name} <span style={{ color:P.dim, fontSize:12 }}>{s.number}</span></span><span style={{ fontSize:12, color:P.dim }}>{f.crit?`${f.crit} today`:f.warn?`${f.warn} watch`:"nominal"}</span></div>; })}
         </div>
       </Wrap>
     );
@@ -952,11 +963,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <Wrap>
         <Crumb path={["Leave team"]} onBack={back}/>
         <div style={{ ...card, padding:16 }}>
-          <div style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:8 }}>Leave {boss?`${boss.username}'s`:"this"} team?</div>
+          <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:18, color:P.frost, marginBottom:8 }}>Leave {boss?`${boss.username}'s`:"this"} team?</div>
           <div style={{ fontSize:13.5, color:P.txt, lineHeight:1.55, marginBottom:12 }}>
             <div>• You go back to your own account and keep the locations you added.</div>
             <div>• {boss?boss.username:"Your team"} can no longer see them.</div>
-            <div>• You'll choose a package and start a free 7-day trial.</div>
+            <div>• You'll choose your own package. If you haven't used your free trial yet, it starts then.</div>
             <div>• Anyone who reports to you stays with you.</div>
           </div>
           <div style={{ display:"flex", gap:9, flexWrap:"wrap" }}>
@@ -975,7 +986,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Activity = () => (
     <Wrap>
       <Crumb path={["Activity"]} onBack={back}/>
-      <div style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Activity</div>
+      <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, color:P.frost, marginBottom:4 }}>Activity</div>
       <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Every change made to your locations, by you or your team. This log can't be edited.</div>
       <div style={{ ...card, padding:"6px 14px" }}>
         {audit.length===0 && <div style={{ fontSize:12.5, color:P.pewter, padding:"10px 0" }}>Nothing logged yet.</div>}
@@ -992,10 +1003,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
     <Wrap>
       <Crumb path={[aStore.name, aRack.name]} onBack={back} right={<button onClick={()=>{ setRackRef(aRack.refrigerant||rackRefrig(aRack)||""); setRackEdit(v=>!v); }} style={seg(rackEdit,P.magenta)}>{rackEdit?"Close":"Edit"}</button>}/>
       <div style={{ ...card, padding:15, marginBottom:14 }}>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:19, color:P.frost, letterSpacing:.5 }}>{aRack.name}</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:19, color:P.frost, letterSpacing:.5 }}>{aRack.name}</div>
         <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{rackRefrig(aRack)?<>Refrigerant: <span style={{ color:P.frost }}>{rackRefrig(aRack)}</span></>:<span style={{ color:P.amber }}>Refrigerant not set. Tap Edit to choose it.</span>}</div>
         {rackEdit && <div style={{ marginTop:12, display:"grid", gap:10 }}>
-          <div><label style={lbl}>Refrigerant in this rack</label>
+          <div><Lab>Refrigerant in this rack</Lab>
             <select style={{ ...inp, appearance:"auto" }} value={rackRef} onChange={e=>setRackRef(e.target.value)}>
               <option value="" style={OPT}>Not set</option>
               {REFRIGERANTS.map(r=><option key={r} value={r} style={OPT}>{r==="R-744"?"R-744 (CO2)":r}</option>)}
@@ -1017,14 +1028,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {(()=>{ const bySys={}; aRack.cases.forEach(c=>{ (bySys[c.sys] ||= []).push(c); });
         return Object.keys(bySys).sort().map(sysKey=>(
           <div key={sysKey}>
-            <div style={head}>{sysLabel(aRack.id,sysKey)}</div>
+            <div role="heading" aria-level={2} style={head}>{sysLabel(aRack.id,sysKey)}</div>
             <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))", gap:11, marginBottom:6 }}>
               {bySys[sysKey].map(c=>(
-                <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
+                <div key={c.id} {...tap(()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id}))} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
                   <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{c.id} {c.name}</span><Dot s={c.status}/></div>
                   <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-end", marginTop:8 }}>
-                    <div><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>ACTUAL</div><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{tx(c.cur)}</span></div>
-                    <div style={{ textAlign:"right" }}><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>TARGET{c.defrost==="On"?" · DEFROST":""}</div><span style={{ fontFamily:FM, fontSize:15, color:P.dim }}>{tx(c.target)}</span></div>
+                    <div><div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>ACTUAL</div><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{tx(c.cur)}</span></div>
+                    <div style={{ textAlign:"right" }}><div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>TARGET{c.defrost==="On"?" · DEFROST":""}</div><span style={{ fontFamily:FM, fontSize:15, color:P.dim }}>{tx(c.target)}</span></div>
                   </div>
                 </div>
               ))}
@@ -1046,7 +1057,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
       <Wrap>
         <Crumb path={[aStore.name, `Rack ${aRack.id}`, sysLabel(aRack.id,aCase.sys), `${aCase.id}`]} onBack={back} right={unitTab==="overview"?editToggle():null}/>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", flexWrap:"wrap", gap:14, marginBottom:14 }}>
-          <div><div style={{ fontFamily:F, fontWeight:600, fontSize:23, letterSpacing:1, color:P.frost }}>{aCase.id} · {aCase.name}</div>
+          <div><div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:23, letterSpacing:1, color:P.frost }}>{aCase.id} · {aCase.name}</div>
             <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · Rack {aRack.id} · {sysLabel(aRack.id,aCase.sys)}{aCase.model?` · ${aCase.model}`:""}</div></div>
           <div style={{ display:"flex", gap:18, alignItems:"flex-end" }}>
             <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:36, fontWeight:700, color:sCol(aCase.status), lineHeight:1, letterSpacing:-1, textShadow:`0 0 18px ${sCol(aCase.status)}66` }}>{tx(aCase.cur)}</div>
@@ -1057,9 +1068,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {unitTabBar()}
         {unitTab==="overview" && <>
           <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", marginBottom:10 }}>
-            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>{ setRange(rk); setZoom(null); }} style={seg(range===rk)}>{rk}</button>)}
+            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>{ setRange(rk); setZoom(null); }} aria-pressed={range===rk} style={seg(range===rk)}>{rk}</button>)}
             {zoom&&<button onClick={()=>setZoom(null)} style={seg(true,P.cyan)} data-testid="reset-zoom">Reset zoom</button>}
-            <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
+            <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} aria-expanded={compare} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
           </div>
           {lastRead>0 && <div data-testid="last-update" style={{ fontSize:11.5, color:P.crit, margin:"0 2px 8px" }}>Last update: {new Date(lastRead).toLocaleString([], { month:"short", day:"numeric", ...(new Date(lastRead).getFullYear()!==new Date().getFullYear()?{ year:"numeric" }:{}), hour:"numeric", minute:"2-digit" })}</div>}
           {compare && <div style={{ ...card, padding:"11px 12px", marginBottom:10 }}>
@@ -1071,13 +1082,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {mates.length===0 && <div style={{ fontSize:12.5, color:P.dim }}>No other cases on this rack.</div>}
             <div style={{ display:"flex", gap:7, flexWrap:"wrap" }}>
               {mates.map(m=>{ const on=matePick.includes(m.id); const col=mateColor(m.id); return (
-                <button key={m.id} onClick={()=>setMatePick(l=>on?l.filter(x=>x!==m.id):[...l,m.id])} style={{ background:on?col+"22":"transparent", border:`1px solid ${on?col:P.line}`, color:on?P.frost:P.dim, borderRadius:RB, padding:"5px 10px", cursor:"pointer", fontFamily:F, fontSize:12 }}>
+                <button key={m.id} onClick={()=>setMatePick(l=>on?l.filter(x=>x!==m.id):[...l,m.id])} aria-pressed={on} style={{ background:on?col+"22":"transparent", border:`1px solid ${on?col:P.line}`, color:on?P.frost:P.dim, borderRadius:RB, padding:"5px 10px", cursor:"pointer", fontFamily:F, fontSize:12 }}>
                   <span style={{ color:col }}>●</span> {m.id} <span style={{ color:P.dim }}>{m.name}</span>
                 </button>); })}
             </div>
           </div>}
           <div style={{ ...card, padding:"14px 8px 8px", marginBottom:14 }}>
-            <div data-testid="case-chart" onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel} onDoubleClick={()=>setZoom(null)} style={{ touchAction:"pan-y", userSelect:"none", WebkitUserSelect:"none", cursor:"crosshair" }}>
+            <div data-testid="case-chart" role="img" aria-label={`Temperature graph for ${aCase.id} ${aCase.name}, ${range.toLowerCase()} view. ${caseData.length?`${caseData.length} readings.`:"No readings in this range."} Latest ${tx(aCase.cur)}, setpoint ${tx(aCase.target)}, status ${aCase.status==="crit"?"critical":aCase.status==="warn"?"warning":"in range"}.`} onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel} onDoubleClick={()=>setZoom(null)} style={{ touchAction:"pan-y", userSelect:"none", WebkitUserSelect:"none", cursor:"crosshair" }}>
             <ResponsiveContainer width="100%" height={250}>
               <LineChart data={caseData} margin={{ top:6, right:14, left:-8, bottom:0 }}>
                 <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor={P.blue}/><stop offset="0.5" stopColor={P.violet}/><stop offset="1" stopColor={P.magenta}/></linearGradient></defs>
@@ -1085,9 +1096,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 <ReferenceArea y1={lo} y2={warnAt} fill={P.green} fillOpacity={0.07} ifOverflow="hidden"/>
                 <ReferenceArea y1={warnAt} y2={critAt} fill={P.amber} fillOpacity={0.10} ifOverflow="hidden"/>
                 <ReferenceArea y1={critAt} y2={hi} fill={P.crit} fillOpacity={0.12} ifOverflow="hidden"/>
-                <ReferenceLine y={tg} stroke={P.dim} strokeDasharray="5 4" label={{ value:`target ${tx(aCase.target)}`, fill:P.dim, fontSize:10, position:"insideTopLeft" }}/>
-                <XAxis dataKey="t" tickFormatter={fmtX} tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} minTickGap={36}/>
-                <YAxis tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} width={34} domain={[lo,hi]} allowDataOverflow/>
+                <ReferenceLine y={tg} stroke={P.dim} strokeDasharray="5 4" label={{ value:`target ${tx(aCase.target)}`, fill:P.dim, fontSize:11, position:"insideTopLeft" }}/>
+                <XAxis dataKey="t" tickFormatter={fmtX} tick={{ fill:P.dim, fontSize:11, fontFamily:FM }} stroke={P.line} minTickGap={36}/>
+                <YAxis tick={{ fill:P.dim, fontSize:11, fontFamily:FM }} stroke={P.line} width={34} domain={[lo,hi]} allowDataOverflow/>
                 <Tooltip contentStyle={{ background:P.bg0, border:`1px solid ${P.lineLt}`, borderRadius:8, fontFamily:FM, fontSize:12 }} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>[`${v}°${units.temp}`]}/>
                 {sel&&caseData[sel.a]&&caseData[sel.b]&&<ReferenceArea x1={caseData[Math.min(sel.a,sel.b)].t} x2={caseData[Math.max(sel.a,sel.b)].t} fill={P.violet} fillOpacity={0.28} stroke={P.violet} strokeOpacity={0.6}/>}
                 <Line type="monotone" dataKey={aCase.id} stroke={ownColor} strokeWidth={2.4} dot={false} isAnimationActive={false}/>
@@ -1096,17 +1107,17 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </ResponsiveContainer>
             </div>
             {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
-            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tx(Number(aCase.target)+2)})</span><span><span style={{ color:P.crit }}>■</span> critical (over {tx(Number(aCase.target)+6)})</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
+            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:11, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tx(Number(aCase.target)+2)})</span><span><span style={{ color:P.crit }}>■</span> critical (over {tx(Number(aCase.target)+6)})</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
           </div>
           {(()=>{ const a=anOf(aCase); const old=aCase.remark&&!String(aCase.remark).startsWith("No analysis")?aCase.remark:""; return (
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}><AiMark size={20}/><span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.pink }}>Pumpdown · what the readings say</span>
-              {a?.loaded && <span style={{ marginLeft:"auto", fontSize:10, letterSpacing:.9, fontFamily:F, fontWeight:700, color:tierCol(a.tier), border:`1px solid ${tierCol(a.tier)}66`, borderRadius:4, padding:"1px 6px" }}>{a.label}</span>}</div>
+              {a?.loaded && <span style={{ marginLeft:"auto", fontSize:11, letterSpacing:.9, fontFamily:F, fontWeight:700, color:tierCol(a.tier), border:`1px solid ${tierCol(a.tier)}66`, borderRadius:4, padding:"1px 6px" }}>{a.label}</span>}</div>
             {!a?.loaded ? <div style={{ fontSize:13, color:P.dim }}>History isn't loaded yet.</div> : <>
               <div style={{ fontSize:13, color:P.txt, lineHeight:1.55 }}>{a.headline}</div>
               {a.notes.map((n,i)=><div key={i} style={{ fontSize:12.5, color:P.txt, lineHeight:1.5, marginTop:6 }}>• {n}</div>)}
-              {a.checks.length>0 && <div style={{ marginTop:10 }}><div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:4 }}>THINGS TO CHECK · general guidance, you make the call</div>{a.checks.map((x,i)=><div key={i} style={{ fontSize:12.5, color:P.txt, lineHeight:1.5, marginBottom:3 }}>{i+1}) {x}</div>)}</div>}
-              {a.n>0 && <div style={{ fontSize:10.5, color:P.pewter, marginTop:8 }}>Based on {a.n} report{a.n===1?"":"s"} in the last 30 days. Readings taken during defrost aren't counted.</div>}
+              {a.checks.length>0 && <div style={{ marginTop:10 }}><div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:4 }}>THINGS TO CHECK · general guidance, you make the call</div>{a.checks.map((x,i)=><div key={i} style={{ fontSize:12.5, color:P.txt, lineHeight:1.5, marginBottom:3 }}>{i+1}) {x}</div>)}</div>}
+              {a.n>0 && <div style={{ fontSize:11, color:P.pewter, marginTop:8 }}>Based on {a.n} report{a.n===1?"":"s"} in the last 30 days. Readings taken during defrost aren't counted.</div>}
             </>}
             {old && <div style={{ fontSize:12, color:P.dim, marginTop:8 }}>Earlier note: {old}</div>}
             <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:10 }}>
@@ -1116,14 +1127,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </div>
           </div>); })()}
           <div style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderLeft:`3px solid ${P.green}`, borderRadius:R, padding:"11px 15px", marginBottom:16 }}>
-            <div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:3 }}>CASE SUMMARY</div>
+            <div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1.2, marginBottom:3 }}>CASE SUMMARY</div>
             <div style={{ fontSize:13.5, color:P.frost, lineHeight:1.5 }}>{aCase.summary}</div>
           </div>
           <div style={{ ...card, padding:15 }}>
             {(()=>{ const ev=(k,v)=>editVals[k]!==undefined?editVals[k]:(v&&v!=="—"?v:"");
-              const ro=(k,v)=><div key={k} style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, padding:"8px 11px" }}><div style={{ fontSize:10, color:P.pewter, fontFamily:F, letterSpacing:1, textTransform:"uppercase" }}>{k}</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{v||"—"}</div></div>;
+              const ro=(k,v)=><div key={k} style={{ background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, padding:"8px 11px" }}><div style={{ fontSize:11, color:P.pewter, fontFamily:F, letterSpacing:1, textTransform:"uppercase" }}>{k}</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{v||"—"}</div></div>;
               const ed=(k,key,v,ph)=>editMode==="edit"
-                ? <div key={k}><label style={lbl}>{k}</label><input value={ev(key,v)} placeholder={ph||"optional"} onChange={e=>setEditVals(x=>({...x,[key]:e.target.value}))} style={inp}/></div>
+                ? <div key={k}><Lab>{k}</Lab><input value={ev(key,v)} placeholder={ph||"optional"} onChange={e=>setEditVals(x=>({...x,[key]:e.target.value}))} style={inp}/></div>
                 : ro(k,v);
               return <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:9 }}>
                 {ed("Case model","model",aCase.model,"e.g. Hussmann D5X")}{ed("Serial","serial",aCase.serial)}{ed("Refrigerant","refrig",aCase.refrig,"e.g. R-448A")}{ed("Last PM","pmDate",aCase.pmDate,"YYYY-MM-DD")}
@@ -1141,7 +1152,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     <Wrap>
       <Crumb path={[aStore.name, aRtu.name]} onBack={back} right={editToggle()}/>
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:14, marginBottom:14 }}>
-        <div><div style={{ fontFamily:F, fontWeight:600, fontSize:22, letterSpacing:.5, color:P.frost }}>{aRtu.name}</div>
+        <div><div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:22, letterSpacing:.5, color:P.frost }}>{aRtu.name}</div>
           <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aRtu.type} · {aRtu.model} · {aRtu.location}</div></div>
         <div style={{ display:"flex", alignItems:"center", gap:8 }}><Dot s={aRtu.status}/><span style={{ fontFamily:F, fontWeight:700, fontSize:12, color:sCol(aRtu.status), letterSpacing:1 }}>{aRtu.status.toUpperCase()}</span></div>
       </div>
@@ -1166,11 +1177,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const ackIds=async(ids)=>{ if(!ids.length) return; setNotifErr(""); try{ if(isA) await ackAlarms(ids); else await setNoteStates(ids,"ack"); setAck(ids); }catch(e){ fail(e); } };
     const delIds=async(ids)=>{ if(!ids.length) return; setNotifErr(""); try{ if(isA) await deleteAlarms(ids); else await setNoteStates(ids,"hidden"); drop(ids); }catch(e){ fail(e); } setClearAsk(false); };
     const openTarget=n=>{ if(isA){ go({screen:"case",storeId:n.storeId,rackId:n.rackId,caseId:n.caseId}); } else if(n.target){ go({ ...n.target, tab:"updates" }); if(!n.ack) ackIds([n.id]); } };
-    const tabBtn=(key,label,col,count)=><button onClick={()=>{ setNotifTab(key); setAckView(false); setClearAsk(false); setNotifErr(""); }} style={{ ...seg(notifTab===key,col), flex:1 }}>{label} {count?`(${count})`:""}</button>;
+    const tabBtn=(key,label,col,count)=><button onClick={()=>{ setNotifTab(key); setAckView(false); setClearAsk(false); setNotifErr(""); }} aria-pressed={notifTab===key} style={{ ...seg(notifTab===key,col), flex:1 }}>{label} {count?`(${count})`:""}</button>;
     return (
       <Wrap>
         <Crumb path={["Notifications"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:14 }}>Notifications</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:14 }}>Notifications</div>
         <div style={{ display:"flex", gap:8, marginBottom:12 }}>
           {tabBtn("alarms","Alarms",P.crit,alarms.filter(a=>!a.ack).length)}
           {tabBtn("messages","Recent notes",P.cyan,msgs.filter(m=>!m.ack).length)}
@@ -1185,22 +1196,22 @@ export default function App({ profile, onSignOut, refreshProfile }){
             ? <button onClick={()=>setClearAsk(true)} style={{ ...seg(false), flex:1 }}>{isA?"Delete all":"Clear all"}</button>
             : <button onClick={()=>delIds(listIds)} style={{ ...seg(true,P.crit), flex:1 }}>{isA?`Delete ${list.length}? Tap to confirm`:`Clear ${list.length}? Tap to confirm`}</button>}
         </div>}
-        {clearAsk && <div style={{ fontSize:11.5, color:P.dim, margin:"-4px 0 10px" }}>{isA?"This permanently deletes these alarms for your whole team.":"This only clears them from your bell. The notes stay on their cases."} <span onClick={()=>setClearAsk(false)} style={{ textDecoration:"underline", cursor:"pointer" }}>Cancel</span></div>}
-        {notifErr && <div style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{notifErr}</div>}
+        {clearAsk && <div style={{ fontSize:11.5, color:P.dim, margin:"-4px 0 10px" }}>{isA?"This permanently deletes these alarms for your whole team.":"This only clears them from your bell. The notes stay on their cases."} <button onClick={()=>setClearAsk(false)} style={{ ...linkBtn, color:P.dim }}>Cancel</button></div>}
+        {notifErr && <div role="alert" style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{notifErr}</div>}
         {list.map(n=>{ const col=isA?sCol(n.sev):P.cyan;
           return (
             <div key={n.id} onClick={()=>openTarget(n)} className="glow" style={{ ...card, borderLeft:`3px solid ${n.ack?P.line:col}`, opacity:n.ack?.65:1, padding:"12px 15px", marginBottom:10, cursor:"pointer" }}>
               <div style={{ display:"flex", justifyContent:"space-between", gap:8, marginBottom:4, alignItems:"center" }}>
                 <span style={{ fontFamily:F, fontWeight:600, fontSize:13, color:n.ack?P.dim:col, letterSpacing:.3 }}>{isA?n.store:`${nameOf(n.authorId)} · ${n.unit}`}</span>
                 <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-                  {isA && <span style={{ fontSize:10, fontWeight:700, fontFamily:F, letterSpacing:.8, padding:"1px 7px", borderRadius:6, color:n.state==="active"?P.crit:P.green, background:(n.state==="active"?P.crit:P.green)+"1A", border:`1px solid ${(n.state==="active"?P.crit:P.green)}55` }}>{n.state==="active"?"ACTIVE":"CLEARED"}</span>}
+                  {isA && <span style={{ fontSize:11, fontWeight:700, fontFamily:F, letterSpacing:.8, padding:"1px 7px", borderRadius:6, color:n.state==="active"?P.crit:P.green, background:(n.state==="active"?P.crit:P.green)+"1A", border:`1px solid ${(n.state==="active"?P.crit:P.green)}55` }}>{n.state==="active"?"ACTIVE":"CLEARED"}</span>}
                   <span style={{ fontSize:11, color:P.pewter, fontFamily:FM }}>{n.time}</span>
                 </div>
               </div>
               {!isA && <div style={{ fontSize:11.5, color:P.dim, marginBottom:3 }}>{n.store}</div>}
               <div style={{ fontSize:13, color:P.txt, lineHeight:1.5, ...(isA?{}:{ display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }) }}>{(isA?alarmText(n.text):n.text)||(n.photo?"Sent a photo":"")}{!isA&&n.photo&&n.text?"  📷":""}</div>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:9, gap:8 }}>
-                <span style={{ fontSize:11, color:P.dim }}>{isA?"Tap to open case":"Tap to read it"}</span>
+                <button onClick={e=>{ e.stopPropagation(); openTarget(n); }} style={{ ...linkBtn, fontSize:12, color:P.cyan }}>{isA?"Open case":"Open note"}</button>
                 <div style={{ display:"flex", gap:8, alignItems:"center" }}>
                   {n.ack && <span style={{ fontSize:11, color:P.green, fontFamily:F, letterSpacing:.5 }}>Acknowledged</span>}
                   {!n.ack && <button onClick={e=>{ e.stopPropagation(); ackIds([n.id]); }} style={seg(false)}>Acknowledge</button>}
@@ -1209,7 +1220,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               </div>
             </div>
           ); })}
-        {list.length===0 && <div style={{ textAlign:"center", color:P.dim, padding:"40px 0" }}>{ackView?"Nothing acknowledged.":isA?"Nothing active, you're clear.":"No new notes from your team."}</div>}
+        {list.length===0 && <div style={{ textAlign:"center", color:P.dim, padding:"40px 0" }}>{ackView?"Nothing acknowledged.":isA?"No active alarms from the reports you've imported.":"No new notes from your team."}</div>}
       </Wrap>
     );
   };
@@ -1217,23 +1228,23 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const TruckStock = () => (
     <Wrap>
       <Crumb path={["Truck stock"]} onBack={back}/>
-      <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Truck Stock</div>
+      <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Truck Stock</div>
       <div style={{ fontSize:12.5, color:P.dim, marginBottom:16 }}>What you're carrying. Update as you use and restock.</div>
       <div style={{ ...card, padding:15 }}>
         {truck.map(t=>(
           <div key={t.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 0", borderTop:`1px solid ${P.line}` }}>
             <span style={{ flex:1, fontSize:13.5, color:P.frost }}>{t.part}</span>
             <div style={{ display:"flex", alignItems:"center", gap:6 }}>
-              <button onClick={()=>setTruck(p=>p.map(x=>x.id===t.id?{...x,qty:Math.max(0,x.qty-1)}:x))} style={{ ...ghost, padding:"4px 11px" }}>−</button>
+              <button onClick={()=>setTruck(p=>p.map(x=>x.id===t.id?{...x,qty:Math.max(0,x.qty-1)}:x))} aria-label={`Use one ${t.part}`} style={{ ...ghost, padding:"4px 11px" }}>−</button>
               <span style={{ fontFamily:FM, fontWeight:700, color:t.qty<=1?P.amber:P.cyan, minWidth:24, textAlign:"center" }}>{t.qty}</span>
-              <button onClick={()=>setTruck(p=>p.map(x=>x.id===t.id?{...x,qty:x.qty+1}:x))} style={{ ...ghost, padding:"4px 11px" }}>+</button>
-              <button onClick={()=>setTruck(p=>p.filter(x=>x.id!==t.id))} style={{ ...ghost, padding:"4px 10px", color:P.crit }}>×</button>
+              <button onClick={()=>setTruck(p=>p.map(x=>x.id===t.id?{...x,qty:x.qty+1}:x))} aria-label={`Add one ${t.part}`} style={{ ...ghost, padding:"4px 11px" }}>+</button>
+              <button onClick={()=>setTruck(p=>p.filter(x=>x.id!==t.id))} aria-label={`Remove ${t.part}`} style={{ ...ghost, padding:"4px 10px", color:P.crit }}>×</button>
             </div>
           </div>
         ))}
         <div style={{ display:"flex", gap:8, marginTop:16, alignItems:"flex-end" }}>
-          <div style={{ flex:1 }}><label style={lbl}>Add part</label><input value={newPart.part} onChange={e=>setNewPart(f=>({...f,part:e.target.value}))} placeholder="e.g. 16x20x2 filter" style={inp}/></div>
-          <div style={{ width:64 }}><label style={lbl}>Qty</label><input value={newPart.qty} onChange={e=>setNewPart(f=>({...f,qty:e.target.value}))} style={inp}/></div>
+          <div style={{ flex:1 }}><Lab>Add part</Lab><input value={newPart.part} onChange={e=>setNewPart(f=>({...f,part:e.target.value}))} placeholder="e.g. 16x20x2 filter" style={inp}/></div>
+          <div style={{ width:64 }}><Lab>Qty</Lab><input value={newPart.qty} onChange={e=>setNewPart(f=>({...f,qty:e.target.value}))} style={inp}/></div>
           <button onClick={()=>{ if(!newPart.part.trim()) return; setTruck(p=>[...p,{id:Date.now(),part:newPart.part.trim(),qty:Number(newPart.qty)||1}]); setNewPart({part:"",qty:"1"}); }} style={{ ...primary, height:38 }}>Add</button>
         </div>
       </div>
@@ -1243,7 +1254,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const Setup = () => (
     <Wrap>
       <Crumb path={["Address book"]} onBack={back}/>
-      <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Setup · Address Book</div>
+      <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Setup · Address Book</div>
       <div style={{ fontSize:12.5, color:P.dim, marginBottom:18 }}>Technicians on your team and the locations they cover — the universal list everything else pulls from.</div>
       <div style={{ ...card, padding:15, marginBottom:16 }}>
         <div style={{ fontFamily:F, fontWeight:600, fontSize:13, color:P.frost, letterSpacing:1, marginBottom:12 }}>TECHNICIANS · {techs.length}</div>
@@ -1254,9 +1265,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
           </div>
         ))}
         <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:9, marginTop:14 }}>
-          <div><label style={lbl}>Name</label><input value={newTech.name} onChange={e=>setNewTech(f=>({...f,name:e.target.value}))} style={inp}/></div>
-          <div><label style={lbl}>Role</label><input value={newTech.role} onChange={e=>setNewTech(f=>({...f,role:e.target.value}))} style={inp}/></div>
-          <div style={{ gridColumn:"1 / -1" }}><label style={lbl}>Email</label><input value={newTech.email} onChange={e=>setNewTech(f=>({...f,email:e.target.value}))} style={inp}/></div>
+          <div><Lab>Name</Lab><input value={newTech.name} onChange={e=>setNewTech(f=>({...f,name:e.target.value}))} style={inp}/></div>
+          <div><Lab>Role</Lab><input value={newTech.role} onChange={e=>setNewTech(f=>({...f,role:e.target.value}))} style={inp}/></div>
+          <div style={{ gridColumn:"1 / -1" }}><Lab>Email</Lab><input value={newTech.email} onChange={e=>setNewTech(f=>({...f,email:e.target.value}))} style={inp}/></div>
         </div>
         <button onClick={()=>{ if(!newTech.name.trim()) return; const init=newTech.name.split(" ").map(w=>w[0]).join("").slice(0,2).toUpperCase(); setTechs(p=>[...p,{ id:"t"+Date.now(), ...newTech, initials:init, tint:[P.cyan,P.violet,P.magenta,P.sky][p.length%4] }]); setNewTech({name:"",role:"",email:""}); }} style={{ ...primary, marginTop:12, width:"100%" }}>+ Add technician</button>
       </div>
@@ -1269,10 +1280,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
           </div>
         ))}
         <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:9, marginTop:14 }}>
-          <div><label style={lbl}>Location #</label><input value={newStore.number} onChange={e=>setNewStore(f=>({...f,number:e.target.value}))} placeholder="#0312" style={inp}/></div>
-          <div><label style={lbl}>Name</label><input value={newStore.name} onChange={e=>setNewStore(f=>({...f,name:e.target.value}))} style={inp}/></div>
-          <div style={{ gridColumn:"1 / -1" }}><label style={lbl}>Address</label><input value={newStore.address} onChange={e=>setNewStore(f=>({...f,address:e.target.value}))} style={inp}/></div>
-          <div style={{ gridColumn:"1 / -1" }}><label style={lbl}>Phone</label><input value={newStore.phone} onChange={e=>setNewStore(f=>({...f,phone:e.target.value}))} placeholder="(303) 555-0000" style={inp}/></div>
+          <div><Lab>Location #</Lab><input value={newStore.number} onChange={e=>setNewStore(f=>({...f,number:e.target.value}))} placeholder="#0312" style={inp}/></div>
+          <div><Lab>Name</Lab><input value={newStore.name} onChange={e=>setNewStore(f=>({...f,name:e.target.value}))} style={inp}/></div>
+          <div style={{ gridColumn:"1 / -1" }}><Lab>Address</Lab><input value={newStore.address} onChange={e=>setNewStore(f=>({...f,address:e.target.value}))} style={inp}/></div>
+          <div style={{ gridColumn:"1 / -1" }}><Lab>Phone</Lab><input value={newStore.phone} onChange={e=>setNewStore(f=>({...f,phone:e.target.value}))} placeholder="(303) 555-0000" style={inp}/></div>
         </div>
         <button onClick={()=>{ if(!newStore.name.trim()) return; setStores(p=>[...p,{ id:Date.now(), number:newStore.number||"#—", name:newStore.name, address:newStore.address, phone:newStore.phone, overnight:0, racks:[], rtus:[] }]); setNewStore({number:"",name:"",address:"",phone:""}); }} style={{ ...primary, marginTop:12, width:"100%" }}>+ Add location</button>
       </div>
@@ -1306,13 +1317,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {children}
       </div>);
     const picker=(label,accept,onPick)=>(
-      <label style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${P.lineLt}` }}>
-        {label}<input type="file" accept={accept} onChange={e=>{ onPick(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+      <label style={{ ...ghost, display:"block", textAlign:"center", cursor:"pointer", padding:"18px 14px", border:`1px dashed ${P.lineLt}`, position:"relative" }}>
+        {label}<input type="file" accept={accept} onChange={e=>{ onPick(e.target.files?.[0]); e.target.value=""; }} className="file" style={hiddenInput}/>
       </label>);
     if(stores.length===0) return (
       <Wrap>
         <Crumb path={["Import data"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:10 }}>Import data</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:10 }}>Import data</div>
         <div style={{ ...card, padding:"26px 18px", textAlign:"center" }}>
           <div style={{ fontSize:13.5, color:P.dim, marginBottom:14 }}>Add a location first, then import its controller reports here.</div>
           <button onClick={()=>go({screen:"addloc"})} style={primary}>+ Add location</button>
@@ -1321,7 +1332,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     return (
       <Wrap>
         <Crumb path={["Import data"]} onBack={back}/>
-        <div style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Import data</div>
+        <div role="heading" aria-level={1} style={{ fontFamily:F, fontWeight:600, fontSize:20, letterSpacing:1, color:P.frost, marginBottom:6 }}>Import data</div>
         <div style={{ fontSize:12.5, color:P.dim, marginBottom:14 }}>Drop in reports from the controller or system manager. Import on a regular schedule and Pumpdown builds a real trend for every case.</div>
         {!acked ? (
           <div style={{ ...card, padding:16, borderColor:P.amber+"66" }}>
@@ -1335,7 +1346,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           </div>
         ) : (<>
           <div style={{ marginBottom:14 }}>
-            <label style={lbl}>This import is for</label>
+            <Lab>This import is for</Lab>
             <select value={targetId||""} onChange={e=>{ setImpTarget(e.target.value); setImp(null); setAlarmRows(null); }} style={{ ...inp, appearance:"auto" }}>
               {stores.map(x=><option key={x.id} value={x.id} style={OPT}>{x.name} {x.number}{x.ownerId!==profile.id?` (${nameOf(x.ownerId)})`:""}</option>)}
             </select>
@@ -1345,10 +1356,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {picker(impBusy?"Reading file…":"Tap to choose a PDF or CSV",".csv,.txt,.tsv,.pdf,application/pdf,text/csv,text/plain",onFile)}
             <div style={{ marginTop:10 }}><button onClick={()=>setShowPaste(v=>!v)} style={seg(false)}>{showPaste?"Hide paste box":"Or paste rows"}</button></div>
             {showPaste && <div style={{ marginTop:10 }}>
-              <textarea value={impText} onChange={e=>setImpText(e.target.value)} placeholder={"Case,Temp,Target\nB06a Dairy,34,34"} style={{ ...inp, height:94, fontFamily:FM, resize:"vertical" }}/>
+              <textarea aria-label="Paste report rows" value={impText} onChange={e=>setImpText(e.target.value)} placeholder={"Case,Temp,Target\nB06a Dairy,34,34"} style={{ ...inp, height:94, fontFamily:FM, resize:"vertical" }}/>
               <div style={{ display:"flex", gap:8, marginTop:8 }}><button onClick={()=>setImpText(SAMPLE_CSV)} style={ghost}>Load sample</button><button onClick={()=>{ loadCsv(impText,{}); }} style={seg(true)}>Preview</button></div>
             </div>}
-            {impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>{impMsg}</div>}
+            {impMsg && <div role="alert" style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>{impMsg}</div>}
             {imp!=null && rows.length===0 && !impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>Couldn't read any cases. Check the columns (case name, temperature, setpoint).</div>}
             {rows.length>0 && <div style={{ marginTop:14 }}>
               <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.dim, marginBottom:8 }}>PREVIEW · {rows.length} CASES{impInfo.recordedAt?` · REPORT DATED ${impInfo.recordedAt.toLocaleDateString()}`:""}</div>
@@ -1392,7 +1403,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
+      <style>{`
         .glow{ transition:transform .16s, box-shadow .16s; } .glow:hover{ transform:translateY(-2px); box-shadow:0 0 0 1px ${P.violet}88, 0 10px 26px -10px ${P.magenta}66; }
         ::-webkit-scrollbar{ width:9px; } ::-webkit-scrollbar-thumb{ background:${P.line}; border-radius:8px; }
         @keyframes orbpulse{ 0%,100%{ box-shadow:0 0 0 0 ${P.magenta}55, 0 8px 30px -6px ${P.magenta}; } 50%{ box-shadow:0 0 0 10px ${P.magenta}00, 0 8px 30px -6px ${P.magenta}; } }
@@ -1400,15 +1411,15 @@ export default function App({ profile, onSignOut, refreshProfile }){
         .tdot{ width:6px; height:6px; border-radius:50%; background:${P.pink}; display:inline-block; margin-right:4px; animation:blink 1.2s infinite; }`}</style>
       <DotWave/>
       <div style={{ position:"relative", zIndex:1 }}>
-        <div style={{ position:"sticky", top:0, zIndex:20, height:54, display:"flex", alignItems:"center", justifyContent:"space-between", padding:"0 14px", background:"rgba(10,8,22,.72)", backdropFilter:"blur(12px)", borderBottom:`1px solid ${P.line}` }}>
+        <header style={{ position:"sticky", top:0, zIndex:20, height:54, display:"flex", alignItems:"center", justifyContent:"space-between", padding:"0 14px", background:"rgba(10,8,22,.72)", backdropFilter:"blur(12px)", borderBottom:`1px solid ${P.line}` }}>
           <div style={{ position:"absolute", left:0, right:0, top:0, height:2, background:`linear-gradient(90deg, ${P.blue}, ${P.violet}, ${P.magenta})` }}/>
-          <button onClick={()=>setDrawer(true)} style={{ background:"none", border:"none", cursor:"pointer", padding:8, display:"flex", flexDirection:"column", gap:4 }}>{[0,1,2].map(i=><div key={i} style={{ width:20, height:2, background:P.dim, borderRadius:2 }}/>)}</button>
-          <a href={SITE_URL} target="_blank" rel="noopener noreferrer" aria-label="Pumpdown Refrigeration website" style={{ display:"flex", alignItems:"center", textDecoration:"none", cursor:"pointer" }}><img src="/lockup.png" alt="Pumpdown" width="138" height="19" style={{ display:"block", height:19, width:"auto" }} /></a>
-          <button onClick={()=>go({screen:"notifications"})} style={{ background:"none", border:"none", cursor:"pointer", position:"relative", padding:8 }}>
+          <button onClick={()=>setDrawer(true)} aria-label="Open menu" aria-haspopup="dialog" style={{ background:"none", border:"none", cursor:"pointer", padding:8, display:"flex", flexDirection:"column", gap:4 }}>{[0,1,2].map(i=><div key={i} style={{ width:20, height:2, background:P.dim, borderRadius:2 }}/>)}</button>
+          <a href={SITE_URL} target="_blank" rel="noopener noreferrer" aria-label="Pumpdown Refrigeration website (opens in a new tab)" style={{ display:"flex", alignItems:"center", textDecoration:"none", cursor:"pointer" }}><img src="/lockup.png" alt="Pumpdown" width="138" height="19" style={{ display:"block", height:19, width:"auto" }} /></a>
+          <button onClick={()=>go({screen:"notifications"})} aria-label={unread>0?`Notifications, ${unread} new`:"Notifications"} style={{ background:"none", border:"none", cursor:"pointer", position:"relative", padding:8 }}>
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke={P.dim} strokeWidth="2" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-            {unread>0 && <span style={{ position:"absolute", top:3, right:3, background:P.magenta, color:"#fff", borderRadius:"50%", width:16, height:16, fontSize:9, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, boxShadow:`0 0 8px ${P.magenta}` }}>{unread}</span>}
+            {unread>0 && <span style={{ position:"absolute", top:3, right:3, background:P.btn2, color:"#fff", borderRadius:9, minWidth:18, height:18, padding:"0 3px", boxSizing:"border-box", fontSize:11, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, boxShadow:`0 0 8px ${P.magenta}` }}>{unread}</span>}
           </button>
-        </div>
+        </header>
         {screen}
       </div>
 
@@ -1416,12 +1427,12 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {sumOpen && aStore && (()=>{ const r=sumOpen.rackId?(aStore.racks||[]).find(x=>x.id===sumOpen.rackId):null; const c=r&&sumOpen.caseId?r.cases.find(x=>x.id===sumOpen.caseId):null; return <SummarySheet store={aStore} caseSel={c?{c,r}:null} analysis={AN} histories={histories} updates={storeUpd} nameOf={nameOf} tech={user.name} onClose={()=>setSumOpen(null)}/>; })()}
       {drawer && (<>
         <div onClick={()=>setDrawer(false)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.6)", zIndex:40 }}/>
-        <div style={{ position:"fixed", top:0, left:0, bottom:0, width:"90%", maxWidth:460, background:P.bg1, borderRight:`1px solid ${P.lineLt}`, zIndex:50, padding:"18px 16px", overflowY:"auto", boxShadow:`0 0 60px ${P.magenta}22` }}>
+        <Overlay label="Menu" onClose={()=>setDrawer(false)} style={{ position:"fixed", top:0, left:0, bottom:0, width:"90%", maxWidth:460, background:P.bg1, borderRight:`1px solid ${P.lineLt}`, zIndex:50, padding:"18px 16px", overflowY:"auto", boxShadow:`0 0 60px ${P.magenta}22` }}>
           <div style={{ display:"flex", alignItems:"center", gap:11, paddingBottom:16, borderBottom:`1px solid ${P.line}`, marginBottom:14 }}>
             <div style={{ width:42, height:42, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.bg0, background:`linear-gradient(135deg, ${user.tint}, ${P.pink})` }}>{user.initials}</div>
             <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
             <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
-            <div style={{ marginTop:12, fontSize:11.5, color:P.pewter }}><a href="/terms.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Terms</a> · <a href="/privacy.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Privacy</a></div>
+            <button onClick={()=>setDrawer(false)} style={seg(false)}>Close menu</button>
           </div>
           {!profile?.plan && profile?.parent_id && <div style={{ ...card, borderLeft:`4px solid ${PLAN_COLORS[profile.role]||P.cyan}`, padding:"12px 14px", marginBottom:12 }}>
             <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{ROLE_LABEL[profile.role]||"Member"}</div>
@@ -1431,7 +1442,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             return <div style={{ ...card, borderLeft:`4px solid ${col}`, padding:"12px 14px", marginBottom:12 }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{pl.name} package</span><span style={{ fontFamily:FM, fontSize:12, color:col }}>${pl.price}/mo</span></div>
               <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
-              <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
+              <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Package and billing</button>
             </div>; })()}
           {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],["Superheat & PT chart", ()=>{ go({screen:"pt"}); setDrawer(false); }],["Alarm decoder", ()=>{ go({screen:"alarms"}); setDrawer(false); }],["Units & converter", ()=>{ go({screen:"units"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
@@ -1443,14 +1454,15 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </button>
           ))}
           <button onClick={()=>{ go({screen:"addloc"}); setDrawer(false); }} style={{ ...primary, padding:"6px 13px", fontSize:12, marginTop:4 }}>+ Add location</button>
-        </div>
+          <div style={{ marginTop:20, paddingTop:14, borderTop:`1px solid ${P.line}` }}><MotionToggle/><LegalLinks style={{ marginTop:10 }}/><div style={{ fontSize:11.5, color:P.pewter, marginTop:10, lineHeight:1.5 }}>Pumpdown Software LLC, doing business as Pumpdown Refrigeration. <a href={`mailto:${CONTACT_EMAIL}`} style={{ color:P.dim }}>{CONTACT_EMAIL}</a></div></div>
+        </Overlay>
       </>)}
 
       {/* Pumpdown floating orb */}
       {!aiOpen && (
-        <button onClick={()=>setAiOpen(true)} aria-label="Ask Pumpdown" style={{ position:"fixed", right:18, bottom:64, zIndex:35, display:"flex", alignItems:"center", gap:10, background:"none", border:"none", cursor:"pointer" }}>
+        <button onClick={()=>setAiOpen(true)} style={{ position:"fixed", right:18, bottom:64, zIndex:35, display:"flex", alignItems:"center", gap:10, background:"none", border:"none", cursor:"pointer" }}>
           <span style={{ fontFamily:F, fontWeight:600, letterSpacing:.5, fontSize:13, color:P.frost, background:"rgba(10,8,22,.7)", border:`1px solid ${P.line}`, borderRadius:999, padding:"7px 13px", backdropFilter:"blur(8px)" }}>Ask&nbsp;Pumpdown</span>
-          <span style={{ width:58, height:58, borderRadius:"50%", background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", animation:"orbpulse 2.4s ease-in-out infinite" }}>
+          <span aria-hidden="true" style={{ width:58, height:58, borderRadius:"50%", background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", animation:"orbpulse 2.4s ease-in-out infinite" }}>
             <span style={{ width:24, height:24, borderRadius:"50%", background:P.bg0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, color:P.frost, fontWeight:700, fontSize:13 }}>P</span>
           </span>
         </button>
@@ -1459,11 +1471,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
       {/* Pumpdown panel */}
       {aiOpen && (<>
         <div onClick={()=>setAiOpen(false)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.55)", zIndex:60 }}/>
-        <div style={{ position:"fixed", right:0, left:0, bottom:0, zIndex:70, margin:"0 auto", maxWidth:520, background:P.bg1, borderTop:`1px solid ${P.lineLt}`, borderRadius:"18px 18px 0 0", boxShadow:`0 -20px 60px -20px #000`, display:"flex", flexDirection:"column", maxHeight:"80vh" }}>
+        <Overlay label="Ask Pumpdown, the AI assistant" onClose={()=>setAiOpen(false)} style={{ position:"fixed", right:0, left:0, bottom:0, zIndex:70, margin:"0 auto", maxWidth:520, background:P.bg1, borderTop:`1px solid ${P.lineLt}`, borderRadius:"18px 18px 0 0", boxShadow:`0 -20px 60px -20px #000`, display:"flex", flexDirection:"column", maxHeight:"80vh" }}>
           <div style={{ height:3, background:`linear-gradient(90deg, ${P.blue}, ${P.violet}, ${P.magenta})`, borderRadius:"18px 18px 0 0" }}/>
           <div style={{ display:"flex", alignItems:"center", gap:11, padding:"14px 16px", borderBottom:`1px solid ${P.line}` }}>
             <AiMark size={32}/>
-            <div style={{ flex:1 }}><div style={{ fontFamily:F, fontWeight:600, fontSize:15, letterSpacing:1, color:P.frost }}>PUMPDOWN</div><div style={{ fontSize:11, color:P.cyan }}>AI tech assistant · refrigeration expert</div></div>
+            <div style={{ flex:1 }}><div style={{ fontFamily:F, fontWeight:600, fontSize:15, letterSpacing:1, color:P.frost }}>PUMPDOWN</div><div style={{ fontSize:11, color:P.cyan }}>AI assistant · can be wrong, check your gauges</div></div>
             <button onClick={()=>setAiOpen(false)} style={seg(false)}>Close</button>
           </div>
           {aiStatus && (()=>{ const pct=Math.min(100,Number(aiStatus.pct)||0); const col=pct>=90?P.crit:pct>=70?P.amber:P.cyan;
@@ -1471,9 +1483,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
             return <div style={{ padding:"9px 16px 10px", borderBottom:`1px solid ${P.line}` }}>
               <div style={{ display:"flex", justifyContent:"space-between", fontSize:11.5, color:P.dim }}><span>AI allowance this month{team.length>1?" · shared with your team":""}</span><span style={{ color:col, fontFamily:FM }}>{pct<=0?"0":pct<1?"<1":pct<10?pct.toFixed(1):Math.round(pct)}% used</span></div>
               <div style={{ height:6, borderRadius:3, background:P.line, marginTop:6, overflow:"hidden" }}><div style={{ width:`${Math.max(pct>0?2:0,pct)}%`, height:"100%", background:col, transition:"width .4s" }}/></div>
-              <div style={{ fontSize:10.5, color:P.pewter, marginTop:5 }}>{aiStatus.ok||aiStatus.reason==="rate"?`Resets ${d}`:aiStatus.reason==="month_limit"?`Allowance used. Resets ${d}`:aiStatus.reason==="day_limit"?"Daily limit reached. Try again tomorrow":"Needs an active package"}</div>
+              <div style={{ fontSize:11, color:P.pewter, marginTop:5 }}>{aiStatus.ok||aiStatus.reason==="rate"?`Resets ${d}`:aiStatus.reason==="month_limit"?`Allowance used. Resets ${d}`:aiStatus.reason==="day_limit"?"Daily limit reached. Try again tomorrow":"Needs an active package"}</div>
             </div>; })()}
-          <div style={{ flex:1, overflowY:"auto", padding:"14px 16px", display:"flex", flexDirection:"column", gap:10 }}>
+          <div role="log" aria-live="polite" aria-label="Conversation" tabIndex={0} style={{ flex:1, overflowY:"auto", padding:"14px 16px", display:"flex", flexDirection:"column", gap:10 }}>
             {chat.map((m,i)=>(
               <div key={i} style={{ display:"flex", justifyContent:m.role==="user"?"flex-end":"flex-start" }}>
                 <div style={{ maxWidth:"82%" }}>
@@ -1489,19 +1501,20 @@ export default function App({ profile, onSignOut, refreshProfile }){
               {SUGGEST.map(s=><button key={s} disabled={thinking} onClick={()=>send(s)} style={{ ...seg(false), whiteSpace:"nowrap", flexShrink:0 }}>{s}</button>)}
             </div>
             <div style={{ display:"flex", gap:8, alignItems:"center" }}>
-              <button onClick={mic} aria-label="Voice" style={{ ...ghost, padding:"9px 11px", display:"flex", alignItems:"center" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={P.cyan} strokeWidth="2" strokeLinecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+              <button onClick={mic} aria-label="Speak your question" title="Your browser's speech service turns your voice into text" style={{ ...ghost, padding:"9px 11px", display:"flex", alignItems:"center" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={P.cyan} strokeWidth="2" strokeLinecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
               {(()=>{ const blocked=!!aiStatus&&!aiStatus.ok&&aiStatus.reason!=="rate"; return <>
-              <input value={chatIn} maxLength={1500} disabled={blocked} onChange={e=>setChatIn(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") send(); }} placeholder={blocked?"AI allowance used":"Ask Pumpdown anything…"} style={{ ...inp, flex:1, opacity:blocked?.5:1 }}/>
-              <button onClick={()=>send()} disabled={blocked||thinking} style={{ ...primary, opacity:blocked||thinking?.5:1 }}>Send</button></>; })()}
+              <input aria-label="Ask the AI assistant a question" value={chatIn} maxLength={1500} disabled={blocked} onChange={e=>setChatIn(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") send(); }} placeholder={blocked?"AI allowance used":"Ask Pumpdown anything…"} style={{ ...inp, flex:1, opacity:blocked?.5:1 }}/>
+              <button onClick={()=>send()} disabled={blocked||thinking} aria-label="Send question" style={{ ...primary, opacity:blocked||thinking?.5:1 }}>Send</button></>; })()}
             </div>
+            <div style={{ fontSize:11.5, color:P.pewter, marginTop:8, lineHeight:1.45 }}>You're chatting with AI. It can be wrong. Your question and related account data go to our AI provider, Anthropic. <a href="/privacy.html" target="_blank" rel="noopener" style={{ color:P.dim }}>Privacy</a></div>
           </div>
-        </div>
+        </Overlay>
       </>)}
     </div>
   );
 }
 
-function Wrap({ children }){ return <div style={{ maxWidth:860, margin:"0 auto", padding:"14px 14px 48px" }}>{children}</div>; }
+function Wrap({ children }){ return <main style={{ maxWidth:860, margin:"0 auto", padding:"14px 14px 120px" }}>{children}</main>; }
 
 // Notes and photos on one case or RTU. Anyone on the team can read and add; only the author can delete.
 function UpdatesPanel({ storeId, kind, unitId, nameOf, myId }){
@@ -1521,18 +1534,19 @@ function UpdatesPanel({ storeId, kind, unitId, nameOf, myId }){
   };
   const del=async u=>{ if(!window.confirm(u.photoPath?"Delete this photo?":"Delete this note?")) return; try{ await deleteUpdate(u); await load(); }catch(e){ setErr(e.message||"Couldn't delete that."); } };
   const when=t=>new Date(t).toLocaleString([], { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+  const photoAlt=u=>u.body?`photo: ${u.body.slice(0,120)}`:`photo added by ${u.authorId===myId?"you":nameOf(u.authorId)} on ${when(u.at)}`;
   return (
     <div>
       <div style={{ display:"flex", gap:8, marginBottom:12, flexWrap:"wrap" }}>
         <button onClick={()=>{ setMode(m=>m==="note"?"":"note"); setErr(""); }} style={mode==="note"?seg(true,P.magenta):primary}>Add a note</button>
-        <label style={{ ...(mode==="photo"?seg(true,P.magenta):primary), display:"inline-block", cursor:"pointer" }}>Add a photo
-          <input type="file" accept="image/*" onChange={e=>{ pick(e.target.files?.[0]); e.target.value=""; }} style={{ display:"none" }}/>
+        <label style={{ ...(mode==="photo"?seg(true,P.magenta):primary), display:"inline-block", cursor:"pointer", position:"relative" }}>Add a photo
+          <input type="file" accept="image/*" onChange={e=>{ pick(e.target.files?.[0]); e.target.value=""; }} className="file" style={hiddenInput}/>
         </label>
       </div>
       {mode!=="" && <div style={{ ...card, padding:14, marginBottom:12 }}>
-        {mode==="photo" && preview && <img src={preview} alt="Preview" style={{ width:"100%", maxHeight:260, objectFit:"contain", borderRadius:RB, background:"#0A0818", marginBottom:10 }}/>}
-        <textarea value={text} onChange={e=>setText(e.target.value)} maxLength={2000} placeholder={mode==="photo"?"Add a caption (optional)":"What did you find, do or change?"} style={{ ...inp, height:mode==="photo"?60:90, resize:"vertical", fontFamily:FB }}/>
-        {err && <div style={{ color:P.crit, fontSize:13, marginTop:8 }}>{err}</div>}
+        {mode==="photo" && preview && <img src={preview} alt="Preview of the photo you chose" style={{ width:"100%", maxHeight:260, objectFit:"contain", borderRadius:RB, background:"#0A0818", marginBottom:10 }}/>}
+        <textarea aria-label={mode==="photo"?"Photo caption (optional)":"Note"} value={text} onChange={e=>setText(e.target.value)} maxLength={2000} placeholder={mode==="photo"?"Add a caption (optional)":"What did you find, do or change?"} style={{ ...inp, height:mode==="photo"?60:90, resize:"vertical", fontFamily:FB }}/>
+        {err && <div role="alert" style={{ color:P.crit, fontSize:13, marginTop:8 }}>{err}</div>}
         <div style={{ display:"flex", gap:9, marginTop:10 }}>
           <button onClick={reset} style={{ ...ghost, flex:1 }}>Cancel</button>
           <button onClick={post} disabled={busy} style={{ ...primary, flex:2, opacity:busy?.6:1 }}>{busy?(mode==="photo"?"Uploading…":"Posting…"):"Post"}</button>
@@ -1548,11 +1562,11 @@ function UpdatesPanel({ storeId, kind, unitId, nameOf, myId }){
             {u.authorId===myId && <button onClick={()=>del(u)} style={{ background:"none", border:"none", color:P.dim, cursor:"pointer", fontSize:11.5 }}>Delete</button>}
           </div>
           {u.photoPath && (u.url
-            ? <img src={u.url} alt="Update photo" onClick={()=>setBig(u.url)} style={{ width:"100%", maxHeight:300, objectFit:"cover", borderRadius:RB, marginTop:8, cursor:"zoom-in" }}/>
+            ? <button type="button" onClick={()=>setBig(u)} aria-label={`Enlarge ${photoAlt(u)}`} style={{ display:"block", width:"100%", padding:0, border:"none", background:"none", marginTop:8, cursor:"zoom-in" }}><img src={u.url} alt={photoAlt(u)} style={{ display:"block", width:"100%", maxHeight:300, objectFit:"cover", borderRadius:RB }}/></button>
             : <div style={{ marginTop:8, padding:"22px 0", textAlign:"center", color:P.dim, fontSize:12.5, background:"#0A0818", borderRadius:RB }}>Photo unavailable</div>)}
           {u.body && <div style={{ fontSize:13.5, color:P.frost, marginTop:8, whiteSpace:"pre-line", lineHeight:1.5 }}>{u.body}</div>}
         </div>))}
-      {big && <div onClick={()=>setBig(null)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.92)", zIndex:90, display:"flex", alignItems:"center", justifyContent:"center", padding:14, cursor:"zoom-out" }}><img src={big} alt="Update photo" style={{ maxWidth:"100%", maxHeight:"100%", borderRadius:RB }}/></div>}
+      {big && <Overlay label="Enlarged photo" onClose={()=>setBig(null)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.92)", zIndex:90, display:"flex", alignItems:"center", justifyContent:"center", padding:14,  }}><img src={big.url} alt={photoAlt(big)} style={{ maxWidth:"100%", maxHeight:"100%", borderRadius:RB }} onClick={()=>setBig(null)}/><button onClick={()=>setBig(null)} style={{ ...ghost, position:"absolute", top:14, right:14 }}>Close photo</button></Overlay>}
     </div>
   );
 }
@@ -1560,7 +1574,7 @@ function UpdatesPanel({ storeId, kind, unitId, nameOf, myId }){
 function Crumb({ path, onBack, right }){ return (
   <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:14 }}>
     <button onClick={onBack} aria-label="Back" style={{ background:P.panel, border:`1px solid ${P.line}`, color:P.txt, borderRadius:RB, padding:"6px 11px", cursor:"pointer", fontFamily:F, flexShrink:0 }}>←</button>
-    <div style={{ fontSize:11.5, color:P.dim, fontFamily:F, letterSpacing:.5, minWidth:0 }}>{path.map((p,i)=><span key={i}>{i>0&&<span style={{ color:P.line }}> › </span>}<span style={{ color:i===path.length-1?P.magenta:P.cyan }}>{p}</span></span>)}</div>
+    <div style={{ fontSize:11.5, color:P.dim, fontFamily:F, letterSpacing:.5, minWidth:0 }}>{path.map((p,i)=><span key={i}>{i>0&&<span aria-hidden="true" style={{ color:P.pewter }}> › </span>}<span style={{ color:i===path.length-1?P.pink:P.cyan }}>{p}</span></span>)}</div>
     {right && <><div style={{ flex:1 }}/>{right}</>}
   </div>
 ); }

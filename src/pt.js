@@ -105,7 +105,7 @@ export function fmtP(p) {
 }
 
 // --- elevation lookup (browser only; used only when the person taps the button) ---
-export const ELEV_SOURCE = "Open-Meteo Elevation API (Copernicus DEM, about 90 m grid)";
+export const ELEV_SOURCE = "US Geological Survey Elevation Point Query Service (3D Elevation Program, US locations only)";
 export function getPosition(timeoutMs = 12000) {
   return new Promise((res, rej) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) return rej(new Error("Location isn't available on this device."));
@@ -117,10 +117,14 @@ export function getPosition(timeoutMs = 12000) {
   });
 }
 export async function lookupElevationFt(lat, lon) {
-  const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`);
-  if (!r.ok) throw new Error("Elevation lookup failed. You can type your elevation instead.");
-  const j = await r.json();
-  const m = Array.isArray(j.elevation) ? j.elevation[0] : j.elevation;
-  if (typeof m !== "number" || !isFinite(m)) throw new Error("Elevation lookup failed. You can type your elevation instead.");
-  return Math.round(m * 3.28084);
+  // Public-domain US government service. Coordinates are rounded to about 100 m first: that is all an elevation lookup needs.
+  const no = () => new Error("Couldn't look up your elevation. The lookup covers US locations only. You can type your elevation instead.");
+  let m;
+  try {
+    const r = await fetch(`https://epqs.nationalmap.gov/v1/json?x=${lon.toFixed(3)}&y=${lat.toFixed(3)}&units=Feet&wkid=4326&includeDate=false`, { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw no();
+    m = Number((await r.json())?.value ?? NaN);
+  } catch (e) { throw no(); }
+  if (!Number.isFinite(m) || m < -1000 || m > 21000) throw no();   // outside coverage the service answers with a huge negative number
+  return Math.round(m);
 }

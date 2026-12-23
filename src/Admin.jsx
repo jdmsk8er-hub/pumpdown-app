@@ -107,12 +107,12 @@ function CostRow({ c, onSaved }) {
   }
   return (
     <div style={{ padding: "9px 0", borderTop: `1px solid ${P.line}` }}>
-      <input style={inp} placeholder="Name (e.g. Netlify)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <input style={inp} aria-label="Name (e.g. Netlify)" placeholder="Name (e.g. Netlify)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
       <div style={{ display: "flex", gap: 6 }}>
-        <input style={{ ...inp, flex: 1 }} inputMode="decimal" placeholder="Amount in $" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
-        <select style={{ ...inp, flex: 1 }} value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}><option value="monthly">per month</option><option value="yearly">per year</option></select>
+        <input style={{ ...inp, flex: 1 }} inputMode="decimal" aria-label="Amount in $" placeholder="Amount in $" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <select aria-label="How often" style={{ ...inp, flex: 1 }} value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}><option value="monthly">per month</option><option value="yearly">per year</option></select>
       </div>
-      <input style={inp} placeholder="Note (optional)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+      <input style={inp} aria-label="Note (optional)" placeholder="Note (optional)" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
       {msg && <div style={{ color: P.crit, fontSize: 12.5, marginBottom: 6 }}>{msg}</div>}
       <div style={{ display: "flex", gap: 8 }}>
         <button onClick={save} style={{ background: `linear-gradient(135deg, ${P.violet}, ${P.magenta})`, border: "none", color: "#fff", borderRadius: 8, padding: "8px 14px", fontFamily: F, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Save</button>
@@ -183,7 +183,7 @@ function Profit({ fin, stripe, aiMonth, reload }) {
 
       <div style={{ marginTop: 16, color: P.frost, fontWeight: 600, fontSize: 14 }}>Tax set-aside</div>
       <div style={{ display: "flex", gap: 8, margin: "6px 0 4px", alignItems: "center" }}>
-        <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" placeholder="%" style={{ width: 80, background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 10px", fontFamily: F, fontSize: 14 }} />
+        <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="decimal" aria-label="%" placeholder="%" style={{ width: 80, background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 10px", fontFamily: F, fontSize: 14 }} />
         <span style={{ color: P.dim, fontSize: 13 }}>% of profit</span>
         <button onClick={saveTax} style={{ background: P.panel2, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "8px 12px", fontFamily: F, fontSize: 13, cursor: "pointer" }}>Save</button>
         {pctMsg && <span style={{ color: pctMsg === "Saved." ? P.green : P.crit, fontSize: 12.5 }}>{pctMsg}</span>}
@@ -360,7 +360,7 @@ export default function Admin({ onBack }) {
             <button key={k} onClick={() => setFilter(k)} style={{ background: filter === k ? P.panel2 : "transparent", border: `1px solid ${filter === k ? col : P.line}`, color: filter === k ? col : P.dim, borderRadius: 999, padding: "5px 10px", fontFamily: F, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{label} {n}</button>
           ))}
         </div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search email or username" style={{ width: "100%", boxSizing: "border-box", background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "9px 11px", fontFamily: F, fontSize: 14, marginBottom: 8 }} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search email or username" placeholder="Search email or username" style={{ width: "100%", boxSizing: "border-box", background: P.bg1, border: `1px solid ${P.line}`, color: P.txt, borderRadius: 8, padding: "9px 11px", fontFamily: F, fontSize: 14, marginBottom: 8 }} />
         {shown.length === 0 && <div style={{ color: P.dim, fontSize: 13, padding: "10px 0" }}>Nobody here.</div>}
         {shown.map((u) => {
           const b = BUCKETS[u.bucket] || { label: u.bucket, color: P.dim };

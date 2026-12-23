@@ -6,6 +6,9 @@ const SB_KEY = process.env.SUPABASE_ANON_KEY || "sb_publishable_IiHTb64Oe5z5ptY7
 const APP_URL = (process.env.APP_URL || "https://app.pumpdownrefrigeration.net").replace(/\/$/, "");
 const FROM = process.env.INVITE_FROM || "Pumpdown Refrigeration <no-reply@pumpdownrefrigeration.net>";
 
+const ADDRESS = (process.env.BUSINESS_ADDRESS || "").trim();
+const SENDER = `Pumpdown Software LLC, doing business as Pumpdown Refrigeration${ADDRESS ? `, ${ADDRESS}` : ""}`;
+
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
@@ -43,15 +46,16 @@ export default async (req) => {
   const role = info?.role === "supervisor" ? "supervisor" : "technician";
   const who = String(info?.inviter || "Your teammate").slice(0, 60);
   const subject = `${who} invited you to Pumpdown Refrigeration`;
-  const text = `${who} invited you to join their team on Pumpdown Refrigeration as a ${role}.\n\nOpen this link to create your account:\n${link}\n\nThe link works once and expires in 7 days. If you weren't expecting this, you can ignore this email.`;
+  const text = `${who} invited you to join their team on Pumpdown Refrigeration as a ${role}.\n\nOpen this link to create your account:\n${link}\n\nThe link works once and expires in 7 days. If you weren't expecting this, you can ignore this email. ${who} entered your address to send this invite. You haven't been added to a mailing list.\n\n${SENDER}\nPrivacy: ${APP_URL}/privacy.html`;
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1a1530">
 <img src="https://app.pumpdownrefrigeration.net/email-header.png" width="480" alt="Pumpdown Refrigeration" style="display:block;width:100%;max-width:480px;height:auto;border-radius:10px 10px 0 0">
 <div style="padding:24px">
 <h2 style="margin:0 0 12px">You're invited to Pumpdown</h2>
 <p style="font-size:15px;line-height:1.5"><b>${esc(who)}</b> invited you to join their team on Pumpdown Refrigeration as a ${role}.</p>
-<p style="margin:22px 0"><a href="${esc(link)}" style="background:#8B5CF6;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Create your account</a></p>
+<p style="margin:22px 0"><a href="${esc(link)}" style="background:#7C3AED;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Create your account</a></p>
 <p style="font-size:13px;color:#555;line-height:1.5">Or paste this link into your browser:<br>${esc(link)}</p>
-<p style="font-size:12px;color:#777">The link works once and expires in 7 days. If you weren't expecting this, you can ignore this email.</p></div></div>`;
+<p style="font-size:12px;color:#666">The link works once and expires in 7 days. If you weren't expecting this, you can ignore this email. ${esc(who)} entered your address to send this invite. You haven't been added to a mailing list.</p>
+<p style="font-size:12px;color:#666">${esc(SENDER)}<br><a href="${esc(APP_URL)}/privacy.html" style="color:#666">Privacy Policy</a></p></div></div>`;
 
   let ok = false;
   try {

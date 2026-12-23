@@ -35,7 +35,7 @@ export async function loadStores() {
       kind: "circuit", model: x.model, serial: x.serial, refrig: x.refrigerant, location: x.location,
       pmDate: x.pm_date || "—", parts: x.parts || {},
       summary: x.summary || "No notes yet.",
-      remark: x.remark || "No analysis yet. Pumpdown learns each case as you import more readings.",
+      remark: x.remark || "No analysis yet. Import more readings to see a trend.",
       photos: [], history: [],
     });
   });

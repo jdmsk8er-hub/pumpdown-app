@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { P, F, FB, FM, R, RB, card, lbl, inp, seg, primary, ghost, badge } from "./theme.js";
+import { P, F, FB, FM, R, RB, card, inp, seg, primary, ghost, badge } from "./theme.js";
 import { PT_FLUIDS, sourceFor, atmPsia, P_STD, clampFt, matchFluid, satTemp, satPsig, superheat, subcool, chartRows, getPosition, lookupElevationFt, ELEV_SOURCE } from "./pt.js";
 import { getUnits, tempOut, tempIn, diffOut, elevOut, elevIn, pressOut, pressIn, pressText, pressLabel, pressDp, psiFamily, isAbs, t as tx } from "./units.js";
+import { tap, Lab, Overlay } from "./a11y.jsx";
 import { useUnits, UnitsPicker } from "./Units.jsx";
 import { ALARMS, ALARM_SOURCE, searchAlarms } from "./alarms.js";
 import { buildSummary, summarySubject, fmtWhen, fmtDay, statLabel } from "./visit.js";
@@ -19,7 +20,7 @@ const GROUPS = [
 const altOf = (id) => PT_FLUIDS.find((f) => f.id === id)?.alt || "";
 
 function Field({ label, children, hint }) {
-  return (<div><label style={lbl}>{label}</label>{children}{hint && <div style={{ fontSize: 11, color: P.pewter, marginTop: 4, lineHeight: 1.4 }}>{hint}</div>}</div>);
+  return (<div><Lab>{label}</Lab>{children}{hint && <div style={{ fontSize: 11, color: P.pewter, marginTop: 4, lineHeight: 1.4 }}>{hint}</div>}</div>);
 }
 
 // ===================== Superheat, subcool and PT chart =====================
@@ -61,7 +62,7 @@ export function PTTool({ initialFluid }) {
       const feet = await lookupElevationFt(pos.lat, pos.lon);
       const e = Math.round(elevOut(feet, getUnits().elev));
       setFtTxt(String(e));
-      setGeo({ busy: false, msg: `Elevation set to ${e.toLocaleString()} ${getUnits().elev} from your location. Your location isn't saved.`, err: "" });
+      setGeo({ busy: false, msg: `Elevation set to ${e.toLocaleString()} ${getUnits().elev} from your location. We don't save your location.`, err: "" });
     } catch (e) { setGeo({ busy: false, msg: "", err: e.message || "Couldn't get your elevation. You can type it instead." }); }
   };
 
@@ -89,8 +90,8 @@ export function PTTool({ initialFluid }) {
 
   return (
     <div>
-      <div style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 4 }}>Superheat, subcool and PT chart</div>
-      <div style={{ fontSize: 12.5, color: P.dim, marginBottom: 14 }}>Pick the refrigerant, set where you are, and enter your gauge and line readings. Everything runs on your phone.</div>
+      <div role="heading" aria-level={1} style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 4 }}>Superheat, subcool and PT chart</div>
+      <div style={{ fontSize: 12.5, color: P.dim, marginBottom: 14 }}>Pick the refrigerant, set where you are, and enter your gauge and line readings. The math runs on your device. Only the optional "Use my location" button contacts another service.</div>
 
       <div style={{ ...card, padding: "10px 14px", marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}><div style={{ flex: 1, fontSize: 12.5, color: P.dim }}>Units: <span style={{ color: P.frost }}>{TU}, {PU}, {u.elev}</span></div>
@@ -109,13 +110,13 @@ export function PTTool({ initialFluid }) {
             <input style={{ ...inp, flex: 1 }} inputMode="numeric" value={ftTxt} onChange={(e) => setFtTxt(e.target.value)} placeholder="0" />
             <button onClick={useLocation} disabled={geo.busy} style={{ ...ghost, whiteSpace: "nowrap" }}>{geo.busy ? "Finding…" : "Use my location"}</button>
           </div>
-          {geo.msg && <div style={{ fontSize: 11.5, color: P.green, marginTop: 6 }}>{geo.msg}</div>}
-          {geo.err && <div style={{ fontSize: 11.5, color: P.amber, marginTop: 6 }}>{geo.err}</div>}
+          {geo.msg && <div role="status" style={{ fontSize: 11.5, color: P.green, marginTop: 6 }}>{geo.msg}</div>}
+          {geo.err && <div role="alert" style={{ fontSize: 11.5, color: P.amber, marginTop: 6 }}>{geo.err}</div>}
         </Field>
       </div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-        {[["sh", "Superheat"], ["sc", "Subcool"], ["cv", "PT lookup"]].map(([k, t]) => <button key={k} onClick={() => setMode(k)} style={seg(mode === k)}>{t}</button>)}
+        {[["sh", "Superheat"], ["sc", "Subcool"], ["cv", "PT lookup"]].map(([k, t]) => <button key={k} onClick={() => setMode(k)} aria-pressed={mode === k} style={seg(mode === k)}>{t}</button>)}
       </div>
 
       {mode !== "cv" && (
@@ -138,7 +139,7 @@ export function PTTool({ initialFluid }) {
           {res && !res.ok && <div style={{ marginTop: 12, color: P.amber, fontSize: 13 }}>{res.reason}</div>}
           {res && res.ok && (
             <div style={{ marginTop: 14, padding: "12px 14px", background: "#0A0818", border: `1px solid ${res.value < 0 ? P.amber : P.lineLt}`, borderRadius: RB }}>
-              <div style={{ fontSize: 10, letterSpacing: 1.2, color: P.dim, fontFamily: F }}>{mode === "sh" ? "SUPERHEAT" : "SUBCOOLING"}</div>
+              <div style={{ fontSize: 11, letterSpacing: 1.2, color: P.dim, fontFamily: F }}>{mode === "sh" ? "SUPERHEAT" : "SUBCOOLING"}</div>
               <div style={{ fontFamily: F, fontWeight: 600, fontSize: 34, color: res.value < 0 ? P.amber : P.frost }} data-testid="result">{f1(diffOut(res.value, u.temp))}{TU}</div>
               <div style={{ fontSize: 12.5, color: P.dim, marginTop: 2 }}>{mode === "sh" ? "Dew" : "Bubble"} temperature at {num(pS)} {PU}{!abs && ft > 300 ? ` (at ${elevTxt})` : ""}: <span style={{ color: P.frost }}>{tO(res.sat)}</span></div>
               {res.value < 0 && <div style={{ fontSize: 12, color: P.amber, marginTop: 8, lineHeight: 1.45 }}>{negMsg(res.value, mode)}</div>}
@@ -164,19 +165,19 @@ export function PTTool({ initialFluid }) {
 
       <div style={{ fontSize: 11.5, color: P.pewter, lineHeight: 1.45, marginBottom: 12 }}>{glideNote}{fl?.note ? <><br /><span style={{ color: P.amber }}>{fl.note}</span></> : null}</div>
 
-      <button onClick={() => setChart((v) => !v)} style={{ ...ghost, width: "100%", marginBottom: 10 }}>{chart ? "Hide" : "View"} {fluid} PT chart</button>
+      <button onClick={() => setChart((v) => !v)} aria-expanded={chart} style={{ ...ghost, width: "100%", marginBottom: 10 }}>{chart ? "Hide" : "View"} {fluid} PT chart</button>
       {chart && (
         <div style={{ ...card, padding: 12, marginBottom: 12 }}>
           <div style={{ display: abs ? "none" : "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-            <button onClick={() => setLocal(true)} style={seg(local)}>My gauge · {elevTxt}</button>
-            <button onClick={() => setLocal(false)} style={seg(!local)}>Sea level (as printed)</button>
+            <button onClick={() => setLocal(true)} aria-pressed={local} style={seg(local)}>My gauge · {elevTxt}</button>
+            <button onClick={() => setLocal(false)} aria-pressed={!local} style={seg(!local)}>Sea level (as printed)</button>
           </div>
-          <div style={{ maxHeight: 340, overflowY: "auto", border: `1px solid ${P.line}`, borderRadius: RB }}>
+          <div tabIndex={0} role="region" aria-label={`${fluid} pressure and temperature table`} style={{ maxHeight: 340, overflowY: "auto", border: `1px solid ${P.line}`, borderRadius: RB }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: FM, fontSize: 12.5 }}>
-              <thead><tr style={{ position: "sticky", top: 0, background: P.panel2, color: P.dim, fontFamily: F, fontSize: 10.5, letterSpacing: 1 }}>
-                <th style={{ textAlign: "left", padding: "7px 10px" }}>TEMP {TU}</th>
-                <th style={{ textAlign: "right", padding: "7px 10px" }}>{fl?.glide ? "LIQUID (BUBBLE)" : PU.toUpperCase().replace("KPA", "kPa")}</th>
-                {fl?.glide && <th style={{ textAlign: "right", padding: "7px 10px" }}>VAPOR (DEW)</th>}
+              <thead><tr style={{ position: "sticky", top: 0, background: P.panel2, color: P.dim, fontFamily: F, fontSize: 11, letterSpacing: 1 }}>
+                <th scope="col" style={{ textAlign: "left", padding: "7px 10px" }}>TEMP {TU}</th>
+                <th scope="col" style={{ textAlign: "right", padding: "7px 10px" }}>{fl?.glide ? "LIQUID (BUBBLE)" : PU.toUpperCase().replace("KPA", "kPa")}</th>
+                {fl?.glide && <th scope="col" style={{ textAlign: "right", padding: "7px 10px" }}>VAPOR (DEW)</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r) => (
@@ -193,7 +194,7 @@ export function PTTool({ initialFluid }) {
       )}
 
       <div style={{ ...card, padding: 12, fontSize: 11, color: P.pewter, lineHeight: 1.5 }}>
-        <div style={{ fontFamily: F, letterSpacing: 1, color: P.dim, fontSize: 10, marginBottom: 4 }}>DATA AND ACCURACY</div>
+        <div style={{ fontFamily: F, letterSpacing: 1, color: P.dim, fontSize: 11, marginBottom: 4 }}>DATA AND ACCURACY</div>
         PT data for {fluid}: <a href={src.url} target="_blank" rel="noreferrer" style={{ color: P.cyan }}>{src.name}</a>. {src.note} {src.check} Between manufacturers' charts, differences of up to about half a degree F (0.3°C) are normal.
         {" "}Air pressure uses the US Standard Atmosphere, and real weather moves it by up to about half a psi (3 kPa). The source charts are in °F and psi, and other units are converted from them. Elevation lookup: {ELEV_SOURCE}, used only when you tap the button.
         {" "}Your gauge and probe are the biggest source of error. Target superheat and subcooling depend on the equipment, so this tool doesn't show targets: use the manufacturer's spec. Not every refrigerant is here yet. Each one is only added when its data can be checked against a published chart.
@@ -217,8 +218,8 @@ function AlarmCard({ e }) {
       </div>
       <div style={{ fontFamily: F, fontWeight: 600, fontSize: 15, color: P.frost, marginBottom: 6 }}>{e.name}</div>
       <div style={{ fontSize: 13, color: P.txt, lineHeight: 1.5 }}>{e.means}</div>
-      {e.causes?.length > 0 && <><div style={{ fontSize: 10, letterSpacing: 1.2, color: P.dim, fontFamily: F, margin: "10px 0 4px" }}>COMMON CAUSES</div>{e.causes.map((c, i) => <div key={i} style={{ fontSize: 12.5, color: P.txt, lineHeight: 1.45 }}>• {c}</div>)}</>}
-      {e.check?.length > 0 && <><div style={{ fontSize: 10, letterSpacing: 1.2, color: P.dim, fontFamily: F, margin: "10px 0 4px" }}>CHECK FIRST</div>{e.check.map((c, i) => <div key={i} style={{ fontSize: 12.5, color: P.txt, lineHeight: 1.45 }}>{i + 1}) {c}</div>)}</>}
+      {e.causes?.length > 0 && <><div style={{ fontSize: 11, letterSpacing: 1.2, color: P.dim, fontFamily: F, margin: "10px 0 4px" }}>COMMON CAUSES</div>{e.causes.map((c, i) => <div key={i} style={{ fontSize: 12.5, color: P.txt, lineHeight: 1.45 }}>• {c}</div>)}</>}
+      {e.check?.length > 0 && <><div style={{ fontSize: 11, letterSpacing: 1.2, color: P.dim, fontFamily: F, margin: "10px 0 4px" }}>CHECK FIRST</div>{e.check.map((c, i) => <div key={i} style={{ fontSize: 12.5, color: P.txt, lineHeight: 1.45 }}>{i + 1}) {c}</div>)}</>}
     </div>
   );
 }
@@ -230,9 +231,9 @@ export function AlarmDecoder() {
   const has = q.trim().length > 0;
   return (
     <div>
-      <div style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 4 }}>Alarm decoder</div>
+      <div role="heading" aria-level={1} style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 4 }}>Alarm decoder</div>
       <div style={{ fontSize: 12.5, color: P.dim, marginBottom: 14 }}>Type the code from the controller display (like A01 or E25), or a word like door, sensor or defrost.</div>
-      <input style={{ ...inp, fontSize: 15, padding: "12px 13px" }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code or words" autoCapitalize="none" autoCorrect="off" />
+      <input style={{ ...inp, fontSize: 15, padding: "12px 13px" }} aria-label="Alarm code or words" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code or words" autoCapitalize="none" autoCorrect="off" />
       <div style={{ display: "flex", gap: 7, flexWrap: "wrap", margin: "10px 0 14px" }}>
         {COMMON.map((c) => <button key={c} onClick={() => setQ(c)} style={{ ...seg(q.toUpperCase() === c), fontFamily: FM, padding: "6px 10px" }}>{c}</button>)}
       </div>
@@ -243,7 +244,7 @@ export function AlarmDecoder() {
       )}
       {!has && (
         <>
-          <button onClick={() => setAll((v) => !v)} style={{ ...ghost, width: "100%", marginBottom: 10 }}>{all ? "Hide" : "Browse"} all {ALARMS.length} codes</button>
+          <button onClick={() => setAll((v) => !v)} aria-expanded={all} style={{ ...ghost, width: "100%", marginBottom: 10 }}>{all ? "Hide" : "Browse"} all {ALARMS.length} codes</button>
           {all && ALARMS.map((e) => (<button key={e.code} onClick={() => { setQ(e.code); window.scrollTo?.(0, 0); }} style={{ ...ghost, width: "100%", textAlign: "left", marginBottom: 6, display: "flex", gap: 10, alignItems: "center" }}><span style={{ fontFamily: FM, minWidth: 38, color: P.frost }}>{e.code}</span><span style={{ fontWeight: 500, fontFamily: FB, fontSize: 12.5, color: P.txt }}>{e.name}</span></button>))}
         </>
       )}
@@ -260,8 +261,8 @@ export function SinceLastCard({ data, onOpen }) {
   if (!data.baseline) return (<div style={{ fontSize: 12, color: P.pewter, margin: "0 2px 14px" }}>This is your first visit on this device. From now on, Pumpdown will show what changed here each time you come back.</div>);
   const sec = (title, col, items, render) => items.length > 0 && (
     <div style={{ marginTop: 10 }}>
-      <div style={{ fontFamily: F, fontSize: 10.5, letterSpacing: 1.3, color: col, marginBottom: 5 }}>{title} · {items.length}</div>
-      {items.slice(0, 5).map((it, i) => (<div key={i} onClick={() => onOpen && it.c && onOpen(it)} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderTop: i ? `1px solid ${P.line}` : "none", cursor: it.c ? "pointer" : "default", fontSize: 13, color: P.txt }}>{render(it)}</div>))}
+      <div style={{ fontFamily: F, fontSize: 11, letterSpacing: 1.3, color: col, marginBottom: 5 }}>{title} · {items.length}</div>
+      {items.slice(0, 5).map((it, i) => (<div key={i} {...(onOpen && it.c ? tap(() => onOpen(it)) : {})} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderTop: i ? `1px solid ${P.line}` : "none", cursor: it.c ? "pointer" : "default", fontSize: 13, color: P.txt }}>{render(it)}</div>))}
       {items.length > 5 && <div style={{ fontSize: 11.5, color: P.dim, marginTop: 4 }}>and {items.length - 5} more</div>}
     </div>
   );
@@ -303,25 +304,25 @@ export function SummarySheet({ store, caseSel, analysis, histories, updates, nam
   const canShare = typeof navigator !== "undefined" && !!navigator.share;
   const Chk = ({ k, t }) => (<label style={{ display: "flex", gap: 7, alignItems: "center", fontSize: 12.5, color: P.txt }}><input type="checkbox" checked={o[k]} onChange={(e) => setO((v) => ({ ...v, [k]: e.target.checked }))} />{t}</label>);
   return (
-    <div role="dialog" aria-label="Service summary" style={{ position: "fixed", inset: 0, zIndex: 60, background: "#080611EE", overflowY: "auto" }}>
+    <Overlay label="Service summary" onClose={onClose} style={{ position: "fixed", inset: 0, zIndex: 60, background: "#080611EE", overflowY: "auto" }}>
       <div style={{ maxWidth: 640, margin: "0 auto", padding: "14px 14px 40px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-          <div style={{ fontFamily: F, fontWeight: 600, fontSize: 18, color: P.frost }}>Service summary</div>
+          <div role="heading" aria-level={1} style={{ fontFamily: F, fontWeight: 600, fontSize: 18, color: P.frost }}>Service summary</div>
           <button onClick={onClose} style={ghost}>Close</button>
         </div>
         <div style={{ ...card, padding: 12, marginBottom: 10, display: "grid", gap: 10 }}>
           <Field label="What you did (optional)"><textarea style={{ ...inp, minHeight: 64, resize: "vertical" }} value={work} onChange={(e) => setWork(e.target.value)} placeholder="e.g. Cleaned condenser coil, replaced door gasket on B06a" /></Field>
           <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}><Chk k="checks" t="Things to check" /><Chk k="notes" t="Team notes (7 days)" />{caseSel && <Chk k="readings" t="Recent readings" />}</div>
         </div>
-        <pre data-testid="summary-text" style={{ ...card, padding: 12, margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", fontFamily: FM, fontSize: 11.5, color: P.txt, lineHeight: 1.5, maxHeight: "46vh", overflowY: "auto" }}>{text}</pre>
+        <pre tabIndex={0} aria-label="Summary text" data-testid="summary-text" style={{ ...card, padding: 12, margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", fontFamily: FM, fontSize: 11.5, color: P.txt, lineHeight: 1.5, maxHeight: "46vh", overflowY: "auto" }}>{text}</pre>
         <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
           <button onClick={copy} style={{ ...primary, flex: 1 }}>Copy</button>
           {canShare && <button onClick={share} style={{ ...primary, flex: 1 }}>Share</button>}
           <button onClick={email} style={{ ...ghost, flex: 1 }}>Email</button>
         </div>
-        {msg && <div style={{ fontSize: 12.5, color: P.green, marginTop: 8 }}>{msg}</div>}
+        {msg && <div role="status" style={{ fontSize: 12.5, color: P.green, marginTop: 8 }}>{msg}</div>}
         <div style={{ fontSize: 11, color: P.pewter, marginTop: 10, lineHeight: 1.45 }}>Review it before you send. Nothing is sent or saved from here. It only includes information from your own locations.</div>
       </div>
-    </div>
+    </Overlay>
   );
 }

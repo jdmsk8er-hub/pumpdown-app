@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { P, F } from "./App.jsx";
+import { Overlay } from "./a11y.jsx";
 import { installEnv } from "./install.js";
 
 const KEY = "pd_install_hide";
@@ -15,7 +16,7 @@ function hidden() {
 function hide(forever) { try { localStorage.setItem(KEY, forever ? "forever" : String(Date.now())); } catch (e) {} }
 
 const ShareIcon = () => (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={P.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign: "middle" }}>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={P.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ verticalAlign: "middle" }}>
     <path d="M12 3v12" /><path d="M8 7l4-4 4 4" /><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" />
   </svg>
 );
@@ -23,7 +24,7 @@ const ShareIcon = () => (
 function Step({ n, children }) {
   return (
     <div style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 14 }}>
-      <div style={{ flexShrink: 0, width: 26, height: 26, borderRadius: "50%", background: `linear-gradient(135deg, ${P.violet}, ${P.magenta})`, color: "#fff", fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center" }}>{n}</div>
+      <div style={{ flexShrink: 0, width: 26, height: 26, borderRadius: "50%", background: `linear-gradient(135deg, ${P.btn1}, ${P.btn2})`, color: "#fff", fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center" }}>{n}</div>
       <div style={{ fontSize: 14.5, lineHeight: 1.45, color: P.txt }}>{children}</div>
     </div>
   );
@@ -69,19 +70,19 @@ export default function InstallPrompt() {
   return (
     <>
       {bar && !sheet && (
-        <div style={{ position: "fixed", left: 10, right: 10, bottom: 10, zIndex: 60, maxWidth: 520, margin: "0 auto", background: "rgba(21,15,46,.97)", border: `1px solid ${P.lineLt}`, borderRadius: 14, padding: "12px 14px", boxShadow: "0 10px 40px rgba(0,0,0,.55)", fontFamily: F }}>
+        <div role="region" aria-label="Install Pumpdown" style={{ position: "fixed", left: 10, right: 10, bottom: 10, zIndex: 60, maxWidth: 520, margin: "0 auto", background: "rgba(21,15,46,.97)", border: `1px solid ${P.lineLt}`, borderRadius: 14, padding: "12px 14px", boxShadow: "0 10px 40px rgba(0,0,0,.55)", fontFamily: F }}>
           <div style={{ color: P.frost, fontWeight: 600, fontSize: 15, marginBottom: 2 }}>Put Pumpdown on your Home Screen</div>
           <div style={{ color: P.dim, fontSize: 12.5, marginBottom: 10 }}>Opens like an app, full screen. No app store, nothing to download.</div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button onClick={notNow} style={{ ...btn, background: "transparent", color: P.dim, border: `1px solid ${P.line}` }}>Not now</button>
-            <button onClick={install} style={{ ...btn, background: `linear-gradient(135deg, ${P.violet}, ${P.magenta})`, color: "#fff" }}>{canPrompt ? "Install app" : "Show me how"}</button>
+            <button onClick={install} style={{ ...btn, background: `linear-gradient(135deg, ${P.btn1}, ${P.btn2})`, color: "#fff" }}>{canPrompt ? "Install app" : "Show me how"}</button>
           </div>
         </div>
       )}
       {sheet && (
         <>
           <div onClick={() => setSheet(false)} style={{ position: "fixed", inset: 0, background: "rgba(4,2,10,.65)", zIndex: 70 }} />
-          <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 80, maxWidth: 520, margin: "0 auto", background: P.bg1, borderTop: `1px solid ${P.lineLt}`, borderRadius: "18px 18px 0 0", padding: "18px 18px 24px", fontFamily: F, maxHeight: "85vh", overflowY: "auto" }}>
+          <Overlay label="Add Pumpdown to your Home Screen" onClose={() => setSheet(false)} style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 80, maxWidth: 520, margin: "0 auto", background: P.bg1, borderTop: `1px solid ${P.lineLt}`, borderRadius: "18px 18px 0 0", padding: "18px 18px 24px", fontFamily: F, maxHeight: "85vh", overflowY: "auto" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <div style={{ color: P.frost, fontWeight: 600, fontSize: 17 }}>{env.inApp ? "Open in your browser first" : "Add Pumpdown to your Home Screen"}</div>
               <button onClick={() => setSheet(false)} aria-label="Close" style={{ background: "none", border: "none", color: P.dim, fontSize: 22, cursor: "pointer", padding: 4 }}>×</button>
@@ -111,7 +112,7 @@ export default function InstallPrompt() {
               It's the same secure site you're on now (look for the padlock in the address bar). Adding it just puts a shortcut on your phone. It doesn't install anything else or get extra access to your phone.
             </div>
             <button onClick={() => setSheet(false)} style={{ ...btn, width: "100%", marginTop: 14, background: P.panel, color: P.txt, border: `1px solid ${P.line}` }}>Got it</button>
-          </div>
+          </Overlay>
         </>
       )}
     </>

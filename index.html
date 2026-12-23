@@ -9,13 +9,20 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="robots" content="noindex, nofollow" />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
     <title>Pumpdown Refrigeration</title>
     <style>
       html, body, #root { margin: 0; min-height: 100%; background: #080611; }
+      :focus-visible { outline: 3px solid #38BDF8 !important; outline-offset: 2px !important; }
+      label:has(input.file:focus-visible) { outline: 3px solid #38BDF8; outline-offset: 2px; }
+      ::placeholder { color: #958DB8; opacity: 1; }
+      [data-still] *, [data-still] *::before, [data-still] *::after { animation: none !important; }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <noscript><p style="color:#fff;font:16px sans-serif;padding:20px">Pumpdown needs JavaScript to run. Need help? Email support@pumpdownrefrigeration.net.</p></noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
