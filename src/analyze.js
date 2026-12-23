@@ -3,6 +3,8 @@
 // It is NOT a continuous temperature curve, so "defrost sense" here means: readings taken during defrost never count against a case,
 // a single warm reading that recovers is treated as a blip, and warm readings that always land at the same time of day are called out.
 
+import { dt } from "./units.js";
+
 export const WARN_OVER = 2, CRIT_OVER = 6;          // same thresholds as statusFor() in db.js
 const DAY = 864e5;
 
@@ -36,7 +38,9 @@ function hourPattern(out, ok) {                   // do the warm readings all la
 }
 
 // hist: [{t, temp, target?, def?, alarm?}] oldest first. Pass undefined if history hasn't been loaded.
-export function analyzeCase({ hist, target, status, now = Date.now() }) {
+// units: pass US to get °F text no matter what the person picked (the AI snapshot does this).
+export function analyzeCase({ hist, target, status, now = Date.now(), units }) {
+  const d = (x) => dt(r1(x), units);
   const base = status === "crit" ? 50 : status === "warn" ? 25 : 0;
   if (!Array.isArray(hist)) return { tier: status === "ok" ? "ok" : "unknown", label: status === "ok" ? "IN RANGE" : "OUT OF RANGE", score: base, loaded: false, flags: {}, notes: [], checks: [], headline: status === "ok" ? "In range on the latest report." : "Out of range on the latest report. Open it for the history." };
   const all = hist.filter((p) => num(p.temp) !== null && plausible(p.temp)).sort((a, b) => a.t - b.t);
@@ -95,23 +99,23 @@ export function analyzeCase({ hist, target, status, now = Date.now() }) {
   const LABEL = { sustained: "SUSTAINED", persisting: "PERSISTING", new: "NEW", intermittent: "ON AND OFF", recovered: "RECOVERED", ok: "IN RANGE" };
   const dstr = (d) => (d < 1 ? "less than a day" : d < 1.5 ? "about a day" : `${Math.round(d)} days`);
   const spanTxt = (d) => (d < 1 ? "all within a day" : `spanning ${dstr(d)}`);
-  const overTxt = `${r1(last.over)}° over setpoint`;
+  const overTxt = `${d(last.over)} over setpoint`;
   let headline;
-  if (tier === "sustained") headline = `Out of range on the last ${streak} report${streak > 1 ? "s" : ""}, ${spanTxt(streakDays)}. Worst ${r1(worst)}° over setpoint, latest ${overTxt}.`;
+  if (tier === "sustained") headline = `Out of range on the last ${streak} report${streak > 1 ? "s" : ""}, ${spanTxt(streakDays)}. Worst ${d(worst)} over setpoint, latest ${overTxt}.`;
   else if (tier === "persisting") headline = `Out of range on the last ${streak} reports, ${spanTxt(streakDays)}. Latest ${overTxt}.`;
   else if (tier === "new") headline = n === 1 ? `Out of range (${overTxt}), but there's only one report on file, so I can't tell how long.` : `First report out of range (${overTxt}). The one before was fine. If the next report is fine it was likely a blip (door open, loading, defrost).`;
   else if (tier === "intermittent") headline = `On and off: out of range on ${out7} of ${w7.length} reports this week${lastOut ? `, and out now (${overTxt})` : ", in range now"}.`;
-  else if (tier === "recovered") headline = `Was out of range recently (worst ${r1(worst)}° over), back in range on the latest report.`;
+  else if (tier === "recovered") headline = `Was out of range recently (worst ${d(worst)} over), back in range on the latest report.`;
   else headline = "In range, with no out-of-range reports in the last week.";
 
   const notes = [];
   if (flags.defrostNow) notes.push("The latest report was taken during defrost, so I used the last reading outside defrost.");
-  if (rising && lastOut) notes.push(`Getting worse: about +${r1(slope)}° per day.`);
-  if (falling && lastOut) notes.push(`Improving: about ${r1(slope)}° per day, but still out of range.`);
-  if (drifting) notes.push(`In range, but drifting up about ${r1(slope)}° per day. Worth a look before it alarms.`);
+  if (rising && lastOut) notes.push(`Getting worse: about +${d(slope)} per day.`);
+  if (falling && lastOut) notes.push(`Improving: about ${d(slope)} per day, but still out of range.`);
+  if (drifting) notes.push(`In range, but drifting up about ${d(slope)} per day. Worth a look before it alarms.`);
   if (pattern) notes.push(`It's only warm around ${fmtHour(pattern.from)} to ${fmtHour(pattern.to)}, and fine at other times. That points to something on a schedule (defrost, loading or deliveries) more than a failing part.`);
   if (flags.stuck) notes.push("The reading hasn't changed across many reports. The sensor may be stuck or disconnected, or the controller isn't updating this point.");
-  if (flags.overcool) notes.push(`Running ${r1(-last.over)}° below setpoint. Product may be freezing, or the sensor is reading wrong.`);
+  if (flags.overcool) notes.push(`Running ${d(-last.over)} below setpoint. Product may be freezing, or the sensor is reading wrong.`);
   if (flags.stale) notes.push(`Last report was ${Math.round(ageDays)} days ago. Import a fresh one to confirm where it stands.`);
 
   return { tier, label: LABEL[tier], score, loaded: true, headline, notes, checks: [], flags, pattern, trend: rising ? "rising" : falling ? "falling" : "flat", slope: r1(slope), drifting,

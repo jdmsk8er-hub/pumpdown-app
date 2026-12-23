@@ -14,6 +14,7 @@
 // source and cross-checks, see src/ptdata.js), so every fluid now routes through the table. The old curve fits below are
 // no longer used for any supported refrigerant.
 import { satTemp as ptSatTemp, satPsig as ptSatPsig, fluidById as ptFluid, range as ptRange, PT_FLUIDS, P_STD } from "../../../src/pt.js";
+import { PRESS_UNITS, TEMP_UNITS, ELEV_UNITS, pressIn, pressText, pressLabel, psiFamily, isAbs, tempIn, tempOut, diffOut, elevIn, fToC } from "../../../src/units.js";
 
 const FLUIDS = {
   "R-22": { bubble: [12.51298, 3738.503, -37.622], dew: [12.51298, 3738.503, -37.622], glide: false, aliases: ["r22", "22"] },
@@ -64,7 +65,7 @@ export function satPsia(fluid, tF, branch) {
   }
   if (inTable(fluid)) {
     const p = ptSatPsig(fluid, branch === "bubble" ? "bub" : "dew", tF, 0);
-    if (p == null) { const r = ptRange(fluid, "bub", 0); throw new Error("Temperature is outside the " + fluid + " PT table (" + Math.ceil(r.tMin) + " to " + Math.floor(r.tMax) + " F)."); }
+    if (p == null) { const r = ptRange(fluid, "bub", 0); throw new Error("Temperature is outside the " + fluid + " PT table (" + Math.ceil(r.tMin) + " to " + Math.floor(r.tMax) + " F, " + Math.ceil(fToC(r.tMin)) + " to " + Math.floor(fToC(r.tMax)) + " C)."); }
     return p + P_STD;
   }
   const [A, B, C] = FLUIDS[fluid][branch];
@@ -88,7 +89,6 @@ export function satTempF(fluid, pAbs, branch) {
 }
 
 const r1 = (x) => Math.round(x * 10) / 10;
-const gaugeText = (psig) => (psig < 0 ? r1(-psig / 0.4912) + " inHg vacuum" : r1(psig) + " psig");
 const note = (fluid, elevFt, tF) => {
   const n = [];
   if (fluid === "R-744") return n;
@@ -98,57 +98,75 @@ const note = (fluid, elevFt, tF) => {
 };
 
 // ---- tool implementations (inputs come from the model, so validate everything) ----
-const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(name + " must be a number"); return x; };
+// Each call says which units its numbers are in. Everything is converted to psig / °F / ft, calculated once, and converted back,
+// so the model never does unit math itself.
+const num = (v, name) => { const x = Number(v); if (v === null || v === "" || !Number.isFinite(x)) throw new Error(name + " must be a number"); return x; };
 const fluidOf = (v) => { const f = resolveFluid(v); if (!f) throw new Error("Unsupported refrigerant '" + v + "'. Supported: " + SUPPORTED.join(", ")); return f; };
+const pick = (v, list, name) => { if (!list.some(([k]) => k === v)) throw new Error(name + " must be one of: " + list.map(([k]) => k).join(", ")); return v; };
+
+function ctx(input) {
+  const pu = pick(input.pressure_unit ?? "psig", PRESS_UNITS, "pressure_unit"), tu = pick(input.temp_unit ?? "F", TEMP_UNITS, "temp_unit");
+  const eu = pick(input.elevation_unit ?? "ft", ELEV_UNITS, "elevation_unit");
+  const e = input.elevation == null ? 0 : num(input.elevation, "elevation"), ft = elevIn(e, eu), patm = patmPsia(ft);
+  const P = (psig) => { const x = pressText(psig, pu, patm); return /[a-z]/i.test(x) ? x : x + " " + pressLabel(pu); };
+  return {
+    pu, tu, ft, patm, P,
+    absIn: (v, name) => pressIn(num(v, name), pu, patm) + patm,
+    tIn: (v, name) => tempIn(num(v, name), tu),
+    T: (f) => r1(tempOut(f, tu)) + "°" + tu, D: (d) => r1(diffOut(d, tu)) + "°" + tu,
+    base: { elevation: isAbs(pu) ? "not needed for absolute pressure" : input.elevation == null ? "not given, so sea level was assumed" : e + " " + eu, local_atmosphere: psiFamily(patm, pu) + " absolute" },
+  };
+}
 
 export function satTempTool(input) {
-  const fluid = fluidOf(input.refrigerant), elev = input.elevation_ft == null ? 0 : num(input.elevation_ft, "elevation_ft");
-  const patm = patmPsia(elev), g = num(input.gauge_psi, "gauge_psi"), pAbs = g + patm;
+  const fluid = fluidOf(input.refrigerant), c = ctx(input), pAbs = c.absIn(input.pressure, "pressure");
   const bub = satTempF(fluid, pAbs, "bubble"), dew = satTempF(fluid, pAbs, "dew");
-  const out = { refrigerant: fluid, gauge_psi: g, elevation_ft: elev, local_atmosphere_psia: r1(patm), absolute_psia: r1(pAbs) };
-  if (hasGlide(fluid)) { out.bubble_temp_f = r1(bub); out.dew_temp_f = r1(dew); out.note = "Zeotropic blend: use dew temp for superheat (vapor), bubble temp for subcooling (liquid)."; }
-  else out.sat_temp_f = r1(bub);
-  const w = note(fluid, elev, bub); if (w.length) out.warning = w.join("; ");
+  const out = { refrigerant: fluid, pressure: c.P(pAbs - c.patm), ...c.base };
+  if (hasGlide(fluid)) { out.bubble_temp = c.T(bub); out.dew_temp = c.T(dew); out.note = "Zeotropic blend: use dew temp for superheat (vapor), bubble temp for subcooling (liquid)."; }
+  else out.sat_temp = c.T(bub);
+  const w = note(fluid, c.ft, bub); if (w.length) out.warning = w.join("; ");
   return out;
 }
 
 export function satPressureTool(input) {
-  const fluid = fluidOf(input.refrigerant), elev = input.elevation_ft == null ? 0 : num(input.elevation_ft, "elevation_ft");
-  const patm = patmPsia(elev), t = num(input.temp_f, "temp_f");
-  const bub = satPsia(fluid, t, "bubble") - patm, dew = satPsia(fluid, t, "dew") - patm;
-  const out = { refrigerant: fluid, temp_f: t, elevation_ft: elev, local_atmosphere_psia: r1(patm) };
-  if (hasGlide(fluid)) { out.bubble_gauge = gaugeText(bub); out.dew_gauge = gaugeText(dew); }
-  else out.gauge = gaugeText(bub);
-  const w = note(fluid, elev, t); if (w.length) out.warning = w.join("; ");
+  const fluid = fluidOf(input.refrigerant), c = ctx(input), t = c.tIn(input.temp, "temp");
+  const bub = satPsia(fluid, t, "bubble") - c.patm, dew = satPsia(fluid, t, "dew") - c.patm;
+  const out = { refrigerant: fluid, temp: c.T(t), ...c.base };
+  if (hasGlide(fluid)) { out.bubble_pressure = c.P(bub); out.dew_pressure = c.P(dew); }
+  else out.pressure = c.P(bub);
+  const w = note(fluid, c.ft, t); if (w.length) out.warning = w.join("; ");
   return out;
 }
 
 export function superheatTool(input) {
-  const fluid = fluidOf(input.refrigerant), elev = input.elevation_ft == null ? 0 : num(input.elevation_ft, "elevation_ft");
-  const patm = patmPsia(elev), out = { refrigerant: fluid, elevation_ft: elev, local_atmosphere_psia: r1(patm) };
+  const fluid = fluidOf(input.refrigerant), c = ctx(input), out = { refrigerant: fluid, ...c.base };
   let did = false;
-  if (input.suction_gauge_psi != null && input.suction_line_temp_f != null) {
-    const p = num(input.suction_gauge_psi, "suction_gauge_psi") + patm, line = num(input.suction_line_temp_f, "suction_line_temp_f");
+  if (input.suction_pressure != null && input.suction_line_temp != null) {
+    const p = c.absIn(input.suction_pressure, "suction_pressure"), line = c.tIn(input.suction_line_temp, "suction_line_temp");
     const dew = satTempF(fluid, p, "dew");
-    out.sat_vapor_temp_f = r1(dew); out.superheat_f = r1(line - dew); did = true;
+    out.suction_pressure = c.P(p - c.patm); out.sat_vapor_temp = c.T(dew); out.superheat = c.D(line - dew); did = true;
   }
-  if (input.liquid_gauge_psi != null && input.liquid_line_temp_f != null) {
-    const p = num(input.liquid_gauge_psi, "liquid_gauge_psi") + patm, line = num(input.liquid_line_temp_f, "liquid_line_temp_f");
+  if (input.liquid_pressure != null && input.liquid_line_temp != null) {
+    const p = c.absIn(input.liquid_pressure, "liquid_pressure"), line = c.tIn(input.liquid_line_temp, "liquid_line_temp");
     const bub = satTempF(fluid, p, "bubble");
-    out.sat_liquid_temp_f = r1(bub); out.subcooling_f = r1(bub - line); did = true;
+    out.liquid_pressure = c.P(p - c.patm); out.sat_liquid_temp = c.T(bub); out.subcooling = c.D(bub - line); did = true;
   }
-  if (!did) throw new Error("Give suction gauge + suction line temp (superheat) and/or liquid gauge + liquid line temp (subcooling).");
-  if (fluid === "R-744") out.note = "CO2 superheat/subcooling only applies in the subcritical (sub-87.8 F) region.";
+  if (!did) throw new Error("Give suction pressure + suction line temp (superheat) and/or liquid pressure + liquid line temp (subcooling).");
+  if (fluid === "R-744") out.note = "CO2 superheat/subcooling only applies in the subcritical (below 87.8 F / 31.0 C) region.";
   return out;
 }
 
+const U_PRESS = { type: "string", enum: PRESS_UNITS.map(([k]) => k), description: "Unit of every pressure you pass, and of the answer. psig, kpag and barg are gauge readings; psia, kpaa and bara are absolute. Gauges read gauge pressure unless the tech says absolute." };
+const U_TEMP = { type: "string", enum: ["F", "C"], description: "Unit of every temperature you pass, and of the answer" };
+const U_ELEV = { type: "string", enum: ["ft", "m"], description: "Unit of the elevation (default ft)" };
+const ELEV = { type: "number", description: "Site elevation, if known. Needed for gauge pressures." };
 export const CALC_TOOLS = [
-  { name: "sat_temp", description: "Saturation temperature (F) for a refrigerant from a gauge pressure reading, corrected for the store's elevation. Blends return bubble (liquid) and dew (vapor) temps.",
-    input_schema: { type: "object", properties: { refrigerant: { type: "string", description: "e.g. R-404A, R-448A, R-449A, R-452A, R-454A, R-454B, R-454C, R-513A, R-507A, R-407A, R-407C, R-134a, R-22, R-410A, R-32, R-290, R-600a, R-744" }, gauge_psi: { type: "number", description: "Gauge pressure in psig (negative for vacuum)" }, elevation_ft: { type: "number", description: "Elevation in feet; use the store's elevation if known" } }, required: ["refrigerant", "gauge_psi"] } },
-  { name: "sat_pressure", description: "The gauge pressure you should read at a given saturation temperature (F) for a refrigerant, corrected for elevation.",
-    input_schema: { type: "object", properties: { refrigerant: { type: "string" }, temp_f: { type: "number" }, elevation_ft: { type: "number" } }, required: ["refrigerant", "temp_f"] } },
-  { name: "superheat_subcool", description: "Calculate superheat (suction gauge + suction line temp) and/or subcooling (liquid gauge + liquid line temp), elevation-corrected. Use dew point for superheat and bubble point for subcooling automatically.",
-    input_schema: { type: "object", properties: { refrigerant: { type: "string" }, suction_gauge_psi: { type: "number" }, suction_line_temp_f: { type: "number" }, liquid_gauge_psi: { type: "number" }, liquid_line_temp_f: { type: "number" }, elevation_ft: { type: "number" } }, required: ["refrigerant"] } },
+  { name: "sat_temp", description: "Saturation temperature for a refrigerant from a pressure reading, corrected for the site's elevation. Works in US or metric units. Blends return bubble (liquid) and dew (vapor) temps.",
+    input_schema: { type: "object", properties: { refrigerant: { type: "string", description: "e.g. R-404A, R-448A, R-449A, R-452A, R-454A, R-454B, R-454C, R-513A, R-507A, R-407A, R-407C, R-134a, R-22, R-410A, R-32, R-290, R-600a, R-744" }, pressure: { type: "number", description: "Pressure in pressure_unit (negative for a gauge vacuum)" }, pressure_unit: U_PRESS, temp_unit: U_TEMP, elevation: ELEV, elevation_unit: U_ELEV }, required: ["refrigerant", "pressure", "pressure_unit", "temp_unit"] } },
+  { name: "sat_pressure", description: "The pressure you should read at a given saturation temperature for a refrigerant, corrected for elevation. Works in US or metric units.",
+    input_schema: { type: "object", properties: { refrigerant: { type: "string" }, temp: { type: "number", description: "Temperature in temp_unit" }, temp_unit: U_TEMP, pressure_unit: U_PRESS, elevation: ELEV, elevation_unit: U_ELEV }, required: ["refrigerant", "temp", "temp_unit", "pressure_unit"] } },
+  { name: "superheat_subcool", description: "Calculate superheat (suction pressure + suction line temp) and/or subcooling (liquid pressure + liquid line temp), elevation-corrected, in US or metric units. Uses dew point for superheat and bubble point for subcooling automatically.",
+    input_schema: { type: "object", properties: { refrigerant: { type: "string" }, suction_pressure: { type: "number" }, suction_line_temp: { type: "number" }, liquid_pressure: { type: "number" }, liquid_line_temp: { type: "number" }, pressure_unit: U_PRESS, temp_unit: U_TEMP, elevation: ELEV, elevation_unit: U_ELEV }, required: ["refrigerant", "pressure_unit", "temp_unit"] } },
 ];
 
 export function runCalcTool(name, input) {

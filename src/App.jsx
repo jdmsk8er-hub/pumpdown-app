@@ -8,8 +8,10 @@ import { analyzeCase, groupFindings, checksFor } from "./analyze.js";
 import { PTTool, AlarmDecoder, SinceLastCard, SummarySheet } from "./Tools.jsx";
 import { matchFluid } from "./pt.js";
 import { rollStamp, sinceLast } from "./visit.js";
+import { US, T, t as tx, tU, dt as dx, diffOut, tempOut, alarmText, rackText, unitsSentence } from "./units.js";
+import { useUnits, UnitsScreen } from "./Units.jsx";
 import { P, F, FB, FM, R, RB, sCol, card, lbl, inp, seg, primary, ghost, head, badge } from "./theme.js";
-import { parseCsv, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
+import { parseCsv, csvTempUnit, rowsToF, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -43,11 +45,11 @@ const SUGGEST = ["What's my priority today?","What changed overnight?","Which ca
 
 // Account-wide read of every case: uses each case's history when it has been loaded, and plain status when it hasn't.
 const tierCol = t => t==="sustained"?P.crit : (t==="new"||t==="persisting")?P.amber : t==="intermittent"?P.violet : t==="recovered"?P.cyan : P.green;
-function buildAnalysis(stores, histories){
+function buildAnalysis(stores, histories, units){
   const byDb={}, groups={}; const now=Date.now();
   stores.forEach(s=>(s.racks||[]).forEach(r=>{
     const g=groupFindings(r); groups[r.dbId]=g;
-    r.cases.forEach(c=>{ const a=analyzeCase({ hist:histories[c.dbId], target:c.target, status:c.status, now }); a.group=g.byCase[c.id]||null; a.checks=checksFor(a,a.group); byDb[c.dbId]=a; });
+    r.cases.forEach(c=>{ const a=analyzeCase({ hist:histories[c.dbId], target:c.target, status:c.status, now, units }); a.group=g.byCase[c.id]||null; a.checks=checksFor(a,a.group); byDb[c.dbId]=a; });
   }));
   return { byDb, groups };
 }
@@ -68,24 +70,24 @@ function brain(qRaw, stores, alarms, msgs, AN){
         return { text:`${f.c.id} ${f.c.name} — parts on file:\n${lines.length?lines.join("\n"):"none logged yet."}`, action:{label:`Open ${f.c.id}`, node:node(f)} }; }
       const an=AN?.byDb?.[f.c.dbId];
       const read=an&&an.loaded ? `${an.headline}${an.notes.length?"\n"+an.notes.join("\n"):""}${an.checks.length?"\n\nThings to check:\n"+an.checks.map((x,i)=>`${i+1}) ${x}`).join("\n"):""}` : `Likely cause: ${f.c.remark}`;
-      return { text:`${f.c.id} ${f.c.name} at ${f.s.name} is ${f.c.status.toUpperCase()} — ${f.c.cur}° vs ${f.c.target}° target.\n\n${read}`, action:{label:`Open ${f.c.id}`, node:node(f)} };
+      return { text:`${f.c.id} ${f.c.name} at ${f.s.name} is ${f.c.status.toUpperCase()} — ${tx(f.c.cur)} vs ${tx(f.c.target)} target.\n\n${read}`, action:{label:`Open ${f.c.id}`, node:node(f)} };
     }
   }
   if(q.includes("priorit")||q.includes("run order")||q.includes("first")||q.includes("today")||q.includes("what should")||q.includes("worst")){
     if(!bad.length) return { text:"You're clear — every case across your locations is in range. Quiet morning." };
-    const lines=bad.map((x,i)=>`${i+1}. ${x.c.id} ${x.c.name} — ${x.s.name} · Rack ${x.r.id} (${x.c.cur}°, ${(AN?.byDb?.[x.c.dbId]?.label||x.c.status).toLowerCase()})`);
+    const lines=bad.map((x,i)=>`${i+1}. ${x.c.id} ${x.c.name} — ${x.s.name} · Rack ${x.r.id} (${tx(x.c.cur)}, ${(AN?.byDb?.[x.c.dbId]?.label||x.c.status).toLowerCase()})`);
     return { text:`Run order, worst first:\n${lines.join("\n")}\n\nStart with ${bad[0].c.id}: ${AN?.byDb?.[bad[0].c.dbId]?.loaded?AN.byDb[bad[0].c.dbId].headline:bad[0].c.remark}`, action:{label:`Open ${bad[0].c.id}`, node:node(bad[0])} };
   }
   if(q.includes("drift")){ const dr=[]; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ const a=AN?.byDb?.[c.dbId]; if(a?.drifting) dr.push({s,r,c,a}); })));
     if(!dr.length) return { text:"Nothing is drifting that I can see. I can only check cases whose history is loaded: the ones out of range, plus any rack you've opened." };
-    return { text:`Drifting up but still in range:\n${dr.slice(0,8).map(x=>`• ${x.c.id} ${x.c.name} (${x.s.name}): about +${x.a.slope}°/day, now ${x.c.cur}°`).join("\n")}`, action:{label:`Open ${dr[0].c.id}`, node:node(dr[0])} }; }
+    return { text:`Drifting up but still in range:\n${dr.slice(0,8).map(x=>`• ${x.c.id} ${x.c.name} (${x.s.name}): about +${dx(x.a.slope)}/day, now ${tx(x.c.cur)}`).join("\n")}`, action:{label:`Open ${dr[0].c.id}`, node:node(dr[0])} }; }
   if(q.includes("overnight")||q.includes("chang")||q.includes("away")||q.includes("night")){
     const act=alarms.filter(a=>a.state==="active");
-    return { text:`Overnight: ${act.length} active alarm(s), ${alarms.filter(a=>a.state==="cleared").length} cleared, ${msgs.filter(m=>!m.ack).length} new note(s) from your team.\n${act.map(a=>`• ${a.store}: ${a.text}`).join("\n")}` };
+    return { text:`Overnight: ${act.length} active alarm(s), ${alarms.filter(a=>a.state==="cleared").length} cleared, ${msgs.filter(m=>!m.ack).length} new note(s) from your team.\n${act.map(a=>`• ${a.store}: ${alarmText(a.text)}`).join("\n")}` };
   }
   const st=stores.find(s=>q.includes(s.name.toLowerCase()));
   if(st){ const b=bad.filter(x=>x.s.id===st.id);
-    return { text:`${st.name}: ${b.length?b.map(x=>`${x.c.id} ${x.c.name} (${x.c.cur}°, ${x.c.status})`).join("; "):"all cases nominal."}`, action:b.length?{label:`Open ${st.name}`, node:{screen:"store",storeId:st.id}}:null }; }
+    return { text:`${st.name}: ${b.length?b.map(x=>`${x.c.id} ${x.c.name} (${tx(x.c.cur)}, ${x.c.status})`).join("; "):"all cases nominal."}`, action:b.length?{label:`Open ${st.name}`, node:{screen:"store",storeId:st.id}}:null }; }
   return { text:`I'm the Pumpdown assistant. Try: "what's my priority today?", "what changed overnight?", "what's wrong with B12?", or "what parts for B12?"` };
 }
 
@@ -98,8 +100,9 @@ const f1 = n => (Number.isFinite(+n) ? Math.round(+n*10)/10 : "?");
 function caseLine(c, full){
   return `${c.id} ${c.name}: ${f1(c.cur)}F, setpoint ${f1(c.target)}F, ${c.status}${c.defrost==="On"?", IN DEFROST":""}${c.refrig?`, ${c.refrig}`:""}${c.ctrlModel?`, ctrl ${c.ctrlModel}`:""}${full&&c.model?`, model ${c.model}`:""}${full&&c.serial?`, serial ${c.serial}`:""}${full&&c.pmDate&&c.pmDate!=="—"?`, last PM ${c.pmDate}`:""}`;
 }
-function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf, myId, an }){
-  const L=[`Today is ${new Date().toISOString().slice(0,10)}. Readings come from imported controller reports, not a live feed. Pressures reported by controllers are usually psi gauge, but confirm with the tech when it matters.`];
+function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf, myId, an, units }){
+  const L=[`Today is ${new Date().toISOString().slice(0,10)}. Readings come from imported controller reports, not a live feed. Pressures reported by controllers are usually psi gauge, but confirm with the tech when it matters.`,
+    `UNITS: every temperature in this snapshot is in °F. This tech has the app set to ${unitsSentence(units)}. Answer in those units.`];
   if(node.screen==="case"&&aCase) L.push(`The tech is looking at case ${aCase.id} in rack ${aRack?.id} at ${aStore?.name}.`);
   else if(node.screen==="rack"&&aRack) L.push(`The tech is looking at rack ${aRack.id} at ${aStore?.name}.`);
   else if(node.screen==="store"&&aStore) L.push(`The tech is looking at the location ${aStore.name}.`);
@@ -147,7 +150,7 @@ const limitMessage=(reason,st)=>{
   return "The AI assistant needs an active package. Check your package from the menu.";
 };
 
-const SAMPLE_CSV = `Case,Temp,Target
+const SAMPLE_CSV = `Case,Temp (F),Target
 B06a Dairy,34,34
 B06b Produce,41,36
 B07a Frozen Food,-2,-5
@@ -238,6 +241,7 @@ const Dot=({s})=><span style={{ width:8,height:8,borderRadius:"50%",background:s
 const AiMark=({size=30})=>(<div style={{ width:size, height:size, borderRadius:"50%", flexShrink:0, background:`conic-gradient(from 0deg, ${P.blue}, ${P.violet}, ${P.magenta}, ${P.cyan}, ${P.blue})`, display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 0 16px ${P.magenta}66` }}><div style={{ width:size*0.42, height:size*0.42, borderRadius:"50%", background:P.bg0 }}/></div>);
 
 export default function App({ profile, onSignOut, refreshProfile }){
+  const units=useUnits();
   const user=useMemo(()=>{ const nm=profile?.username||"Tech"; return { id:profile?.id, name:nm, role:profile?.plan?(planById(profile.plan)?.name+" package"):((ROLE_LABEL[profile?.role]||"Technician")+" · team member"), initials:nm.slice(0,2).toUpperCase(), tint:P.cyan }; },[profile?.id,profile?.username,profile?.job_title,profile?.plan,profile?.role]);
   const [techs,setTechs]=useState([]);
   const [stores,setStores]=useState([]);
@@ -270,7 +274,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const [loading,setLoading]=useState(true); const [loadErr,setLoadErr]=useState("");
   const [newLoc,setNewLoc]=useState({name:"",number:"",address:"",phone:"",controller:CONTROLLERS[0]}); const [locBusy,setLocBusy]=useState(false); const [locErr,setLocErr]=useState("");
   const [confirmDel,setConfirmDel]=useState(false);
-  const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
+  const [acked,setAcked]=useState(!!profile?.data_ack_at); const [ackBox,setAckBox]=useState(false); const [impBusy,setImpBusy]=useState(false); const [impMsg,setImpMsg]=useState(""); const [showPaste,setShowPaste]=useState(false); const [impInfo,setImpInfo]=useState({}); const [impUnit,setImpUnit]=useState("F"); const [impKind,setImpKind]=useState("report"); const [alarmRows,setAlarmRows]=useState(null); const [editVals,setEditVals]=useState({}); const [planBusy,setPlanBusy]=useState(""); const [planMsg,setPlanMsg]=useState("");
   const [team,setTeam]=useState([]); const [histories,setHistories]=useState({}); const [notes,setNotes]=useState([]); const [audit,setAudit]=useState([]); const [invites,setInvites]=useState([]);
   const [noteText,setNoteText]=useState(""); const [editStore,setEditStore]=useState(false); const [storeForm,setStoreForm]=useState({});
   const [circuit,setCircuit]=useState(null); const [saveBusy,setSaveBusy]=useState(false); const [rackEdit,setRackEdit]=useState(false); const [rackRef,setRackRef]=useState(""); const [matePick,setMatePick]=useState([]); const [dropHot,setDropHot]=useState(false);
@@ -282,7 +286,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   // Pumpdown assistant
   const [aiOpen,setAiOpen]=useState(false);
-  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps (I'll ask for the site's elevation when I need it). I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
+  const [chat,setChat]=useState([{role:"ai",text:"I'm the Pumpdown assistant. Ask me to diagnose a case, explain a reading, or work out superheat, subcooling and saturation temps in US or metric units (I'll ask for the site's elevation when I need it). I use the data you've imported. Your package includes a monthly AI allowance (shown above). Longer, tougher questions use more of it."}]);
   const [chatIn,setChatIn]=useState("");
   const [thinking,setThinking]=useState(false); const [aiStatus,setAiStatus]=useState(null);
 
@@ -295,7 +299,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   useEffect(()=>{ setUnitTab(node.tab==="updates"?"updates":"overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
 
   const historyFor = c => histories[c.dbId]||[];
-  const AN = useMemo(()=>buildAnalysis(stores,histories),[stores,histories]);
+  const AN = useMemo(()=>buildAnalysis(stores,histories,units),[stores,histories,units]);
   const anOf = c => AN.byDb[c.dbId];
   const prioOf = c => anOf(c)?.score ?? (c.status==="crit"?50:25);
   const caseData = useMemo(()=>{
@@ -303,11 +307,11 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const cutoff=Date.now()-RANGES[range]*DAY;
     const zf=zoom?Math.max(cutoff,zoom.from):cutoff, zt=zoom?zoom.to:Infinity;   // drag-to-zoom window
     const base=historyFor(aCase).filter(p=>p.t>=zf&&p.t<=zt);
-    if(!compare) return base.map(p=>({ t:p.t, [aCase.id]:p.temp }));
-    const idx=new Map(base.map(p=>[p.t,{ t:p.t, [aCase.id]:p.temp }]));
-    (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=zf&&p.t<=zt).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=p.temp; else idx.set(p.t,{ t:p.t, [m.id]:p.temp }); }));
+    if(!compare) return base.map(p=>({ t:p.t, [aCase.id]:T(p.temp,units) }));
+    const idx=new Map(base.map(p=>[p.t,{ t:p.t, [aCase.id]:T(p.temp,units) }]));
+    (aRack?.cases||[]).filter(c=>c.id!==aCase.id&&matePick.includes(c.id)).forEach(m=>historyFor(m).filter(p=>p.t>=zf&&p.t<=zt).forEach(p=>{ const row=idx.get(p.t); if(row) row[m.id]=T(p.temp,units); else idx.set(p.t,{ t:p.t, [m.id]:T(p.temp,units) }); }));
     return [...idx.values()].sort((a,b)=>a.t-b.t);
-  },[node.screen,node.storeId,node.rackId,node.caseId,range,zoom,compare,histories,matePick]);
+  },[node.screen,node.storeId,node.rackId,node.caseId,range,zoom,compare,histories,matePick,units]);
 
   const findNode=text=>{ const m=(text||"").toLowerCase().match(/\b([a-z]\d{1,2}[a-z]?)\b/); if(!m) return null; let f=null; stores.forEach(s=>(s.racks||[]).forEach(r=>r.cases.forEach(c=>{ if(c.id.toLowerCase()===m[1]) f={s,r,c}; }))); return f?{label:`Open ${f.c.id}`, node:{screen:"case",storeId:f.s.id,rackId:f.r.id,caseId:f.c.id}}:null; };
   const send=async(arg)=>{
@@ -319,7 +323,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     try{
       const { data:{ session } }=await supabase.auth.getSession();
       const res=await fetch("/api/ask",{ method:"POST", headers:{ "Content-Type":"application/json", Authorization:`Bearer ${session?.access_token||""}` },
-        body:JSON.stringify({ messages:[...history,{role:"user",content:text}], context:buildContext({ stores, alarms, node, aStore, aRack, aCase, hist:historyFor, nameOf, myId:profile?.id, an:AN }) }) });
+        body:JSON.stringify({ messages:[...history,{role:"user",content:text}], context:buildContext({ stores, alarms, node, aStore, aRack, aCase, hist:historyFor, nameOf, myId:profile?.id, an:units.temp==="F"?AN:buildAnalysis(stores,histories,US), units }) }) });
       let j=null; try{ j=await res.json(); }catch(e){}
       if(res.ok&&j?.text){ setChat(c=>[...c,{ role:"ai", real:true, text:j.text, action }]); if(j.status) setAiStatus(j.status); }
       else if(res.status===429){ setChat(c=>[...c,{ role:"ai", text:limitMessage(j?.reason,j?.status) }]); if(j?.status) setAiStatus(j.status); }
@@ -378,6 +382,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   };
   const removeStore=async(id)=>{ try{ await deleteStore(id); setConfirmDel(false); await reload(); goHome(); }catch(e){ setConfirmDel(false); alert(e.message||"Couldn't delete."); } };
   const acknowledge=async()=>{ const {error}=await supabase.from("profiles").update({data_ack_at:new Date().toISOString()}).eq("id",profile.id); if(error){ setImpMsg(error.message); return; } setAcked(true); };
+  const loadCsv=(t,info)=>{ const said=csvTempUnit(t); setImpUnit(said||units.temp); setImp(parseCsv(t)); setImpInfo({ ...info, csv:true, said }); };
   const onFile=async f=>{
     if(!f) return; setImpMsg(""); setImp(null); setImpInfo({}); setImpBusy(true);
     try{
@@ -386,7 +391,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         const { rows, racks }=parseDanfossReport(await extractPdfText(f));
         if(!rows.length) setImpMsg("Couldn't find case readings in that PDF. Controller reports work today; graph-image PDFs come with the AI update."); 
         setImp(rows); setImpInfo({ racks, recordedAt:stamp, file:f.name });
-      } else { const t=await f.text(); setImpText(t); setImp(parseCsv(t)); setImpInfo({ recordedAt:stamp, file:f.name }); }
+      } else { const t=await f.text(); loadCsv(t,{ recordedAt:stamp, file:f.name }); setImpText(t); }
     }catch(e){ setImpMsg("Couldn't read that file: "+(e.message||"unknown error")); }
     setImpBusy(false);
   };
@@ -467,7 +472,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             {stores.length===0
               ? <>Welcome to Pumpdown. Add your first location and import a report from its controller. I'll start watching your cases and tell you what needs attention.</>
               : bad.length
-              ? <>{storesHit} of your {stores.length} locations need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {top.c.cur}° vs {top.c.target}° setpoint.{topA?.loaded?` ${topA.headline}`:""}</>
+              ? <>{storesHit} of your {stores.length} locations need you. Your priority is <b style={{color:P.crit}}>{top.c.id} {top.c.name}</b> at {top.s.name} — {tx(top.c.cur)} vs {tx(top.c.target)} setpoint.{topA?.loaded?` ${topA.headline}`:""}</>
               : <>All quiet — every case across your {stores.length} locations is in range. I'll ping you the moment that changes.</>}
           </div>
           {rackAlerts.slice(0,2).map(x=>(
@@ -480,7 +485,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <div key={x.c.id} onClick={()=>go({screen:"case",storeId:x.s.id,rackId:x.r.id,caseId:x.c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"8px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:6, cursor:"pointer" }}>
                 <span style={{ fontFamily:FM, color:P.dim, fontSize:12 }}>{i+1}</span><Dot s={x.c.status}/>
                 <span style={{ fontFamily:F, color:P.frost, fontSize:13.5 }}>{x.c.id} {x.c.name}</span>
-                <span style={{ fontFamily:FM, color:sCol(x.c.status), fontSize:12.5 }}>{x.c.cur}°</span>
+                <span style={{ fontFamily:FM, color:sCol(x.c.status), fontSize:12.5 }}>{tx(x.c.cur)}</span>
                 {anOf(x.c)?.loaded && <span style={{ fontSize:9.5, letterSpacing:.8, fontFamily:F, fontWeight:600, color:tierCol(anOf(x.c).tier), border:`1px solid ${tierCol(anOf(x.c).tier)}66`, borderRadius:4, padding:"1px 5px" }}>{anOf(x.c).label}</span>}
                 <span style={{ fontSize:11.5, color:P.dim }}>· {x.s.name}</span><div style={{ flex:1 }}/><span style={{ color:P.dim }}>›</span>
               </div>
@@ -573,7 +578,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         const row=({rack,c})=>(
           <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 11px", cursor:"pointer", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginTop:7 }}>
             <Dot s={thin?"warn":c.status}/><span style={{ fontFamily:F, color:P.frost, fontSize:14, minWidth:0 }}>{c.id} {c.name}</span>
-            <div style={{ flex:1 }}/><span style={{ fontFamily:FM, color:thin?P.amber:sCol(c.status), fontSize:13 }}>{c.cur}°</span><span style={{ fontSize:11.5, color:P.dim, fontFamily:FM }}>/ {c.target}°</span><span style={{ color:P.dim }}>›</span>
+            <div style={{ flex:1 }}/><span style={{ fontFamily:FM, color:thin?P.amber:sCol(c.status), fontSize:13 }}>{tx(c.cur)}</span><span style={{ fontSize:11.5, color:P.dim, fontFamily:FM }}>/ {tx(c.target)}</span><span style={{ color:P.dim }}>›</span>
           </div>);
         return (
           <div style={{ background:tone+"12", border:`1px solid ${tone}55`, borderLeft:`3px solid ${tone}`, borderRadius:R, padding:"12px 15px", marginBottom:14 }}>
@@ -608,7 +613,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 {r.comps.map(cp=><span key={cp.n} style={{ fontFamily:FM, fontSize:11, fontWeight:700, padding:"2px 9px", borderRadius:RB, background:(cp.on?P.green:P.crit)+"1A", border:`1px solid ${(cp.on?P.green:P.crit)}66`, color:cp.on?P.green:P.crit }}>C{cp.n} {cp.on?"on":"DOWN"}</span>)}
               </div>
               <div style={{ display:"flex", gap:12, marginTop:10, fontSize:12, color:P.dim, fontFamily:FM }}>
-                {r.suction&&r.suction!=="—"&&<span>Suct {r.suction}</span>}{r.condenser&&r.condenser!=="—"&&<span>Cond {r.condenser}</span>}
+                {r.suction&&r.suction!=="—"&&<span>Suct {rackText(r.suction)}</span>}{r.condenser&&r.condenser!=="—"&&<span>Cond {rackText(r.condenser)}</span>}
               </div>
             </div>
           ); })}
@@ -664,8 +669,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const row=({rack,c})=>(
       <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:rack.id,caseId:c.id})} className="glow" style={{ ...card, display:"flex", alignItems:"center", gap:10, padding:"11px 13px", marginBottom:8, borderLeft:`3px solid ${sCol(c.status)}`, cursor:"pointer" }}>
         <Dot s={c.status}/>
-        <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{Math.round((c.cur-c.target)*10)/10}° from target{anOf(c)?.loaded?` · ${anOf(c).label.toLowerCase()}`:""}</div></div>
-        <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{c.cur}°</div><div style={{ fontSize:10.5, color:P.dim, fontFamily:FM }}>target {c.target}°</div></div>
+        <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, color:P.frost, fontSize:14 }}>{c.id} {c.name}</div><div style={{ fontSize:11.5, color:P.dim }}>Rack {rack.id} · {sysLabel(rack.id,c.sys)} · {(c.cur-c.target)>0?"+":""}{dx(Math.round((c.cur-c.target)*10)/10)} from target{anOf(c)?.loaded?` · ${anOf(c).label.toLowerCase()}`:""}</div></div>
+        <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, color:sCol(c.status), fontSize:15, fontWeight:700 }}>{tx(c.cur)}</div><div style={{ fontSize:10.5, color:P.dim, fontFamily:FM }}>target {tx(c.target)}</div></div>
         <span style={{ color:P.dim }}>›</span>
       </div>);
     return (
@@ -963,6 +968,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   };
 
   const PtScreen = () => (<Wrap><Crumb path={["Tools","Superheat & PT"]} onBack={back}/><PTTool key={node.fluid||"x"} initialFluid={node.fluid||null}/></Wrap>);
+  const UnitsPage = () => (<Wrap><Crumb path={["Tools","Units"]} onBack={back}/><UnitsScreen/></Wrap>);
   const AlarmScreen = () => (<Wrap><Crumb path={["Tools","Alarm decoder"]} onBack={back}/><AlarmDecoder/></Wrap>);
   const Activity = () => (
     <Wrap>
@@ -1015,8 +1021,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 <div key={c.id} onClick={()=>go({screen:"case",storeId:aStore.id,rackId:aRack.id,caseId:c.id})} className="glow" style={{ ...card, borderLeft:`3px solid ${sCol(c.status)}`, padding:13, cursor:"pointer" }}>
                   <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:14, color:P.frost, letterSpacing:.5 }}>{c.id} {c.name}</span><Dot s={c.status}/></div>
                   <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-end", marginTop:8 }}>
-                    <div><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>ACTUAL</div><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{c.cur}°</span></div>
-                    <div style={{ textAlign:"right" }}><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>TARGET{c.defrost==="On"?" · DEFROST":""}</div><span style={{ fontFamily:FM, fontSize:15, color:P.dim }}>{c.target}°</span></div>
+                    <div><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>ACTUAL</div><span style={{ fontFamily:FM, fontSize:22, fontWeight:700, color:sCol(c.status) }}>{tx(c.cur)}</span></div>
+                    <div style={{ textAlign:"right" }}><div style={{ fontSize:9.5, color:P.pewter, fontFamily:F, letterSpacing:1.2 }}>TARGET{c.defrost==="On"?" · DEFROST":""}</div><span style={{ fontFamily:FM, fontSize:15, color:P.dim }}>{tx(c.target)}</span></div>
                   </div>
                 </div>
               ))}
@@ -1031,8 +1037,8 @@ export default function App({ profile, onSignOut, refreshProfile }){
     const mateColor=id=>MATE_COLORS[Math.max(0,mates.findIndex(m=>m.id===id))%MATE_COLORS.length];
     const picked=mates.filter(m=>matePick.includes(m.id));
     const vals=[]; caseData.forEach(r=>Object.keys(r).forEach(k=>{ if(k!=="t"&&Number.isFinite(r[k])) vals.push(r[k]); }));
-    const tg=Number(aCase.target);
-    const lo=Math.floor(Math.min(...vals,tg)-(zoom?2:3)), hi=Math.ceil(Math.max(...vals,tg+(zoom?3:8))+2);
+    const tg=tempOut(Number(aCase.target),units.temp), k=diffOut(1,units.temp), warnAt=tg+2*k, critAt=tg+6*k;   // graph is drawn in the unit shown; the +2°F / +6°F limits don't move
+    const lo=Math.floor(Math.min(...vals,tg)-(zoom?2:3)*k), hi=Math.ceil(Math.max(...vals,tg+(zoom?3:8)*k)+2*k);
     const ownColor=picked.length?P.frost:"url(#lg)";
     return (
       <Wrap>
@@ -1041,9 +1047,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
           <div><div style={{ fontFamily:F, fontWeight:600, fontSize:23, letterSpacing:1, color:P.frost }}>{aCase.id} · {aCase.name}</div>
             <div style={{ fontSize:12.5, color:P.dim, marginTop:3 }}>{aStore.name} · Rack {aRack.id} · {sysLabel(aRack.id,aCase.sys)}{aCase.model?` · ${aCase.model}`:""}</div></div>
           <div style={{ display:"flex", gap:18, alignItems:"flex-end" }}>
-            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:36, fontWeight:700, color:sCol(aCase.status), lineHeight:1, letterSpacing:-1, textShadow:`0 0 18px ${sCol(aCase.status)}66` }}>{aCase.cur}°</div>
+            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:36, fontWeight:700, color:sCol(aCase.status), lineHeight:1, letterSpacing:-1, textShadow:`0 0 18px ${sCol(aCase.status)}66` }}>{tx(aCase.cur)}</div>
               <div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>ACTUAL</div></div>
-            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:21, fontWeight:700, color:P.txt }}>{aCase.target}°</div><div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>TARGET{aCase.defrost==="On"?" · IN DEFROST":""}</div></div>
+            <div style={{ textAlign:"right" }}><div style={{ fontFamily:FM, fontSize:21, fontWeight:700, color:P.txt }}>{tx(aCase.target)}</div><div style={{ fontSize:11, color:P.dim, fontFamily:F, letterSpacing:1, marginTop:6 }}>TARGET{aCase.defrost==="On"?" · IN DEFROST":""}</div></div>
           </div>
         </div>
         {unitTabBar()}
@@ -1073,13 +1079,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <LineChart data={caseData} margin={{ top:6, right:14, left:-8, bottom:0 }}>
                 <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor={P.blue}/><stop offset="0.5" stopColor={P.violet}/><stop offset="1" stopColor={P.magenta}/></linearGradient></defs>
                 <CartesianGrid stroke={P.line} strokeDasharray="3 3" vertical={false}/>
-                <ReferenceArea y1={lo} y2={tg+2} fill={P.green} fillOpacity={0.07} ifOverflow="hidden"/>
-                <ReferenceArea y1={tg+2} y2={tg+6} fill={P.amber} fillOpacity={0.10} ifOverflow="hidden"/>
-                <ReferenceArea y1={tg+6} y2={hi} fill={P.crit} fillOpacity={0.12} ifOverflow="hidden"/>
-                <ReferenceLine y={aCase.target} stroke={P.dim} strokeDasharray="5 4" label={{ value:`target ${aCase.target}°`, fill:P.dim, fontSize:10, position:"insideTopLeft" }}/>
+                <ReferenceArea y1={lo} y2={warnAt} fill={P.green} fillOpacity={0.07} ifOverflow="hidden"/>
+                <ReferenceArea y1={warnAt} y2={critAt} fill={P.amber} fillOpacity={0.10} ifOverflow="hidden"/>
+                <ReferenceArea y1={critAt} y2={hi} fill={P.crit} fillOpacity={0.12} ifOverflow="hidden"/>
+                <ReferenceLine y={tg} stroke={P.dim} strokeDasharray="5 4" label={{ value:`target ${tx(aCase.target)}`, fill:P.dim, fontSize:10, position:"insideTopLeft" }}/>
                 <XAxis dataKey="t" tickFormatter={fmtX} tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} minTickGap={36}/>
                 <YAxis tick={{ fill:P.dim, fontSize:10, fontFamily:FM }} stroke={P.line} width={34} domain={[lo,hi]} allowDataOverflow/>
-                <Tooltip contentStyle={{ background:P.bg0, border:`1px solid ${P.lineLt}`, borderRadius:8, fontFamily:FM, fontSize:12 }} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>[`${v}°F`]}/>
+                <Tooltip contentStyle={{ background:P.bg0, border:`1px solid ${P.lineLt}`, borderRadius:8, fontFamily:FM, fontSize:12 }} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>[`${v}°${units.temp}`]}/>
                 {sel&&caseData[sel.a]&&caseData[sel.b]&&<ReferenceArea x1={caseData[Math.min(sel.a,sel.b)].t} x2={caseData[Math.max(sel.a,sel.b)].t} fill={P.violet} fillOpacity={0.28} stroke={P.violet} strokeOpacity={0.6}/>}
                 <Line type="monotone" dataKey={aCase.id} stroke={ownColor} strokeWidth={2.4} dot={false} isAnimationActive={false}/>
                 {compare && picked.map(m=><Line key={m.id} type="monotone" dataKey={m.id} stroke={mateColor(m.id)} strokeWidth={1.4} strokeOpacity={0.8} dot={false} isAnimationActive={false}/>)}
@@ -1087,7 +1093,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </ResponsiveContainer>
             </div>
             {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
-            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tg+2}°)</span><span><span style={{ color:P.crit }}>■</span> critical (over {tg+6}°)</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
+            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:10.5, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tx(Number(aCase.target)+2)})</span><span><span style={{ color:P.crit }}>■</span> critical (over {tx(Number(aCase.target)+6)})</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
           </div>
           {(()=>{ const a=anOf(aCase); const old=aCase.remark&&!String(aCase.remark).startsWith("No analysis")?aCase.remark:""; return (
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>
@@ -1118,7 +1124,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 : ro(k,v);
               return <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:9 }}>
                 {ed("Case model","model",aCase.model,"e.g. Hussmann D5X")}{ed("Serial","serial",aCase.serial)}{ed("Refrigerant","refrig",aCase.refrig,"e.g. R-448A")}{ed("Last PM","pmDate",aCase.pmDate,"YYYY-MM-DD")}
-                {ro("Setpoint",`${aCase.target}°F`)}{ro("Controller model",aCase.ctrlModel)}{ro("Rack / System",sysLabel(aRack.id,aCase.sys))}{ro("Defrost (last report)",aCase.defrost)}
+                {ro("Setpoint",tU(aCase.target))}{ro("Controller model",aCase.ctrlModel)}{ro("Rack / System",sysLabel(aRack.id,aCase.sys))}{ro("Defrost (last report)",aCase.defrost)}
               </div>; })()}
             {editMode==="edit" && <div style={{ display:"flex", gap:9, marginTop:14 }}><button onClick={()=>{ setEditVals({}); setEditMode("view"); }} style={{ ...ghost, flex:1 }}>Cancel</button><button onClick={async()=>{ try{ await updateCase(aCase.dbId,{ model:editVals.model??aCase.model, serial:editVals.serial??aCase.serial, refrig:editVals.refrig??aCase.refrig, pmDate:editVals.pmDate??(aCase.pmDate==="—"?"":aCase.pmDate) }); await reload(); setEditVals({}); setEditMode("view"); }catch(e){ alert(e.message||"Couldn't save."); } }} style={{ ...primary, flex:2 }}>Save</button></div>}
           </div>
@@ -1189,7 +1195,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
                 </div>
               </div>
               {!isA && <div style={{ fontSize:11.5, color:P.dim, marginBottom:3 }}>{n.store}</div>}
-              <div style={{ fontSize:13, color:P.txt, lineHeight:1.5, ...(isA?{}:{ display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }) }}>{n.text||(n.photo?"Sent a photo":"")}{!isA&&n.photo&&n.text?"  📷":""}</div>
+              <div style={{ fontSize:13, color:P.txt, lineHeight:1.5, ...(isA?{}:{ display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }) }}>{(isA?alarmText(n.text):n.text)||(n.photo?"Sent a photo":"")}{!isA&&n.photo&&n.text?"  📷":""}</div>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:9, gap:8 }}>
                 <span style={{ fontSize:11, color:P.dim }}>{isA?"Tap to open case":"Tap to read it"}</span>
                 <div style={{ display:"flex", gap:8, alignItems:"center" }}>
@@ -1271,7 +1277,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   );
 
   const Connect = () => {
-    const rows=imp||[];
+    const rows=rowsToF(imp||[], impInfo.csv?impUnit:"F");   // saved in °F; PDF reports are converted as they are read
     const targetId = (impTarget && stores.find(x=>x.id===impTarget)) ? impTarget : (stores[0]?.id ?? null);
     const byRack = rows.reduce((m,r)=>{ ((m[r.group] ||= {})[r.sys] ||= []).push(r); return m; },{});
     const flagged = rows.filter(r=>r.defrost!=="On" && (r.alarm || r.cur>r.target+2)).sort((a,b)=>(b.cur-b.target)-(a.cur-a.target));
@@ -1337,22 +1343,27 @@ export default function App({ profile, onSignOut, refreshProfile }){
             <div style={{ marginTop:10 }}><button onClick={()=>setShowPaste(v=>!v)} style={seg(false)}>{showPaste?"Hide paste box":"Or paste rows"}</button></div>
             {showPaste && <div style={{ marginTop:10 }}>
               <textarea value={impText} onChange={e=>setImpText(e.target.value)} placeholder={"Case,Temp,Target\nB06a Dairy,34,34"} style={{ ...inp, height:94, fontFamily:FM, resize:"vertical" }}/>
-              <div style={{ display:"flex", gap:8, marginTop:8 }}><button onClick={()=>setImpText(SAMPLE_CSV)} style={ghost}>Load sample</button><button onClick={()=>{ setImp(parseCsv(impText)); setImpInfo({}); }} style={seg(true)}>Preview</button></div>
+              <div style={{ display:"flex", gap:8, marginTop:8 }}><button onClick={()=>setImpText(SAMPLE_CSV)} style={ghost}>Load sample</button><button onClick={()=>{ loadCsv(impText,{}); }} style={seg(true)}>Preview</button></div>
             </div>}
             {impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>{impMsg}</div>}
             {imp!=null && rows.length===0 && !impMsg && <div style={{ fontSize:12.5, color:P.amber, marginTop:10 }}>Couldn't read any cases. Check the columns (case name, temperature, setpoint).</div>}
             {rows.length>0 && <div style={{ marginTop:14 }}>
               <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.dim, marginBottom:8 }}>PREVIEW · {rows.length} CASES{impInfo.recordedAt?` · REPORT DATED ${impInfo.recordedAt.toLocaleDateString()}`:""}</div>
+              {impInfo.csv && <div style={{ background:"#0A0818", border:`1px solid ${impInfo.said?P.line:P.amber+"66"}`, borderRadius:RB, padding:"10px 11px", marginBottom:8 }}>
+                <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}><span style={{ fontSize:13, color:P.frost, flex:1 }}>Temperatures in this file are in</span>
+                  {["F","C"].map(x=><button key={x} aria-pressed={impUnit===x} onClick={()=>setImpUnit(x)} style={seg(impUnit===x)}>°{x}</button>)}</div>
+                <div style={{ fontSize:11.5, color:impInfo.said?P.dim:P.amber, marginTop:6 }}>{impInfo.said?`The file says °${impInfo.said}.`:"The file doesn't say, so check this before you save."} First row: {imp[0].id}, {imp[0].cur}°{impUnit} with a {imp[0].target}°{impUnit} setpoint.</div>
+              </div>}
               {Object.entries(byRack).map(([g,systems])=>(
                 <div key={g} style={{ display:"flex", justifyContent:"space-between", padding:"7px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:5, fontSize:13, color:P.frost }}>
                   <span style={{ fontFamily:F, fontWeight:600, color:P.cyan }}>{g==="UNGROUPED"?"Ungrouped":`Rack ${g}`}</span>
-                  <span style={{ color:P.dim }}>{Object.keys(systems).length} systems · {Object.values(systems).flat().length} cases{impInfo.racks?.[g]?.suction?` · ${impInfo.racks[g].suction}`:""}</span>
+                  <span style={{ color:P.dim }}>{Object.keys(systems).length} systems · {Object.values(systems).flat().length} cases{impInfo.racks?.[g]?.suction?` · ${rackText(impInfo.racks[g].suction)}`:""}</span>
                 </div>))}
               {flagged.length>0 && <div style={{ marginTop:10 }}>
                 <div style={{ fontFamily:F, fontSize:11, letterSpacing:1.2, color:P.amber, marginBottom:6 }}>OUT OF RANGE (NOT IN DEFROST) · {flagged.length}</div>
                 {flagged.slice(0,8).map(c=>{ const st=c.cur>c.target+6?"crit":"warn"; return (
                   <div key={c.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"6px 11px", background:"#0A0818", border:`1px solid ${P.line}`, borderRadius:RB, marginBottom:4 }}>
-                    <Dot s={st}/><span style={{ flex:1, fontSize:13, color:P.frost }}>{c.id} {c.name}</span><span style={{ fontFamily:FM, color:sCol(st), fontSize:13 }}>{c.cur}°</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>/ {c.target}°</span>
+                    <Dot s={st}/><span style={{ flex:1, fontSize:13, color:P.frost }}>{c.id} {c.name}</span><span style={{ fontFamily:FM, color:sCol(st), fontSize:13 }}>{tx(c.cur)}</span><span style={{ fontSize:11, color:P.dim, fontFamily:FM }}>/ {tx(c.target)}</span>
                   </div>); })}
                 {flagged.length>8 && <div style={{ fontSize:11.5, color:P.dim }}>+ {flagged.length-8} more</div>}
               </div>}
@@ -1374,7 +1385,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="alarms" ? AlarmScreen() : Home();
+  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="units" ? UnitsPage() : node.screen==="alarms" ? AlarmScreen() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>
@@ -1419,7 +1430,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
               <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
               <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Change package</button>
             </div>; })()}
-          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],["Superheat & PT chart", ()=>{ go({screen:"pt"}); setDrawer(false); }],["Alarm decoder", ()=>{ go({screen:"alarms"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
+          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],["Superheat & PT chart", ()=>{ go({screen:"pt"}); setDrawer(false); }],["Alarm decoder", ()=>{ go({screen:"alarms"}); setDrawer(false); }],["Units & converter", ()=>{ go({screen:"units"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
             <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
           ))}
           <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>

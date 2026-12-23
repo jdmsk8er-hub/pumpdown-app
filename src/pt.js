@@ -83,15 +83,16 @@ export function subcool({ fluid, psig, lineF, ft }) {
 }
 
 // Rows for the on-screen chart. local=true: gauge psig as it reads at this elevation. local=false: sea-level psig as printed in charts.
-export function chartRows(id, ft, local = true, step = 5) {
+export function chartRows(id, ft, local = true, step = 5, celsius = false) {
   const f = fluidById(id); if (!f) return [];
   const el = local ? ft : 0;                       // sea-level psig as printed, or the gauge reading at this elevation
-  const t0 = Math.ceil(f.T[f.ext] / step - 1e-9) * step, t1 = Math.floor(f.T[f.T.length - 1] / step + 1e-9) * step;
+  const out = (x) => (celsius ? (x - 32) / 1.8 : x), toF = (x) => (celsius ? x * 1.8 + 32 : x);   // rows land on round numbers in the unit shown
+  const t0 = Math.ceil(out(f.T[f.ext]) / step - 1e-9) * step, t1 = Math.floor(out(f.T[f.T.length - 1]) / step + 1e-9) * step;
   const rows = [];
   for (let t = t0; t <= t1 + 1e-9; t += step) {
-    const bub = satPsig(id, "bub", t, el), dew = satPsig(id, "dew", t, el);
+    const bub = satPsig(id, "bub", toF(t), el), dew = satPsig(id, "dew", toF(t), el);
     if (bub == null || dew == null) continue;
-    rows.push({ t, bub, dew });
+    rows.push({ t, tF: toF(t), bub, dew });
   }
   return rows;
 }

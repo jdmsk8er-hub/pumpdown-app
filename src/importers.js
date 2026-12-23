@@ -4,7 +4,10 @@
 //   B06a  = Rack B, System 06, case a      1a1 = Rack 1, System a, case 1
 //   A04   = Rack A, System 04 (single-case system)
 
-const splitCsvLine = (l) => l.split(/\t|;|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim().replace(/^"|"$/g, ""));
+import { cToF } from "./units.js";
+
+// European exports use ; between columns and a comma for decimals ("B06a;3,5;2,0"), so when the header has ; only ; and tabs split.
+const splitCsvLine = (l, semi) => l.split(semi ? /\t|;/ : /\t|;|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim().replace(/^"|"$/g, ""));
 
 // "B06a" -> { group:"B", sys:"06", id:"B06a" }; returns null if it doesn't look like a case ID.
 export function splitId(word) {
@@ -21,13 +24,25 @@ export const fileStamp = (name) => {
   return isNaN(d.getTime()) ? null : d;
 };
 
+const numOf = (s) => parseFloat(String(s ?? "").replace(/^(\s*-?\d+),(\d+)/, "$1.$2"));
+export const cToF1 = (c) => Math.round(cToF(c) * 10) / 10;   // readings are stored in °F to one decimal; that brings back the same 0.1°C
+// Rows from a °C file, converted for saving.
+export const rowsToF = (rows, unit) => (unit === "C" ? rows.map((r) => ({ ...r, cur: cToF1(r.cur), target: cToF1(r.target) })) : rows);
+// "C", "F" or null when the file doesn't say.
+export function csvTempUnit(text) {
+  const lines = (text || "").split(/\r?\n/).filter((l) => l.trim()).slice(0, 40).join("\n").replace(/Â/g, "");
+  const c = /°\s?C\b|\bcelsius\b|\bdeg\.?\s?C\b|[([]\s?C\s?[)\]]|temp[a-z]*[ _]C\b/i.test(lines), f = /°\s?F\b|\bfahrenheit\b|\bdeg\.?\s?F\b|[([]\s?F\s?[)\]]|temp[a-z]*[ _]F\b/i.test(lines);
+  return c === f ? null : c ? "C" : "F";
+}
+
 // ── CSV: finds name / temp / setpoint columns by header when there is one ─────────────
 export function parseCsv(text) {
   const lines = (text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return [];
   let ni = 0, ti = 1, gi = 2, start = 0;
-  const h = splitCsvLine(lines[0]).map((x) => x.toLowerCase());
-  if (h.length > 1 && h.some((x) => /name|case|circuit|desc|point|temp|set/.test(x)) && isNaN(parseFloat(h[1]))) {
+  const semi = lines[0].includes(";");
+  const h = splitCsvLine(lines[0], semi).map((x) => x.toLowerCase());
+  if (h.length > 1 && h.some((x) => /name|case|circuit|desc|point|temp|set/.test(x)) && isNaN(numOf(h[1]))) {
     start = 1;
     const f = (re) => h.findIndex((x) => re.test(x));
     const n = f(/name|case|circuit|desc|point|device/);
@@ -38,10 +53,10 @@ export function parseCsv(text) {
   }
   const out = [];
   for (let i = start; i < lines.length; i++) {
-    const p = splitCsvLine(lines[i]);
+    const p = splitCsvLine(lines[i], semi);
     const name = p[ni];
-    const cur = parseFloat(p[ti]);
-    const tg = gi >= 0 ? parseFloat(p[gi]) : NaN;
+    const cur = numOf(p[ti]);
+    const tg = gi >= 0 ? numOf(p[gi]) : NaN;
     if (!name || isNaN(cur)) continue;
     const first = name.split(/\s+/)[0];
     const sp = splitId(first);
@@ -56,7 +71,7 @@ export function parseCsv(text) {
 export function parseDanfossReport(raw) {
   const text = (raw || "").replace(/Â/g, "").replace(/\s+/g, " ");
   const rows = [];
-  const re = /\b([A-Z]{1,2}\d{2}[a-z]?)\b\s+(.*?)\s*(-?\d+(?:\.\d+)?)\s*°\s?F\s+(-?\d+(?:\.\d+)?)\s*°\s?F\s+(Yes|No)\s+(On|Off|NaN)/g;
+  const re = /\b([A-Z]{1,2}\d{2}[a-z]?)\b\s+(.*?)\s*(-?\d+(?:\.\d+)?)\s*°\s?([FC])\s+(-?\d+(?:\.\d+)?)\s*°\s?([FC])\s+(Yes|No)\s+(On|Off|NaN)/g;
   let m;
   while ((m = re.exec(text))) {
     const sp = splitId(m[1]);
@@ -66,15 +81,15 @@ export function parseDanfossReport(raw) {
     const model = mm ? mm[0] : "";
     if (mm) name = name.replace(mm[0], " ");
     name = name.replace(/\s+/g, " ").trim();
-    rows.push({ ...sp, name, cur: parseFloat(m[3]), target: parseFloat(m[4]), alarm: m[5] === "Yes", defrost: m[6] === "NaN" ? "" : m[6], model });
+    rows.push({ ...sp, name, cur: m[4] === "C" ? cToF1(parseFloat(m[3])) : parseFloat(m[3]), target: m[6] === "C" ? cToF1(parseFloat(m[5])) : parseFloat(m[5]), alarm: m[7] === "Yes", defrost: m[8] === "NaN" ? "" : m[8], model });
   }
   // rack-level pressures / temps
   const racks = {};
-  const rr = /\b(Condenser|Suction)\s+([A-Za-z0-9])\s+(-?\d+(?:\.\d+)?)\s*(°\s?F|psi)\s+(-?\d+(?:\.\d+)?)\s*(?:°\s?F|psi)/g;
+  const rr = /\b(Condenser|Suction)\s+([A-Za-z0-9])\s+(-?\d+(?:\.\d+)?)\s*(°\s?[FC]|psi|kPa|bar)\s+(-?\d+(?:\.\d+)?)\s*(?:°\s?[FC]|psi|kPa|bar)/g;
   while ((m = rr.exec(text))) {
     const key = m[2].toUpperCase();
     racks[key] ||= {};
-    racks[key][m[1] === "Suction" ? "suction" : "condenser"] = m[4].toLowerCase() === "psi" ? `${m[3]} psi` : `${m[3]}°F`;
+    racks[key][m[1] === "Suction" ? "suction" : "condenser"] = m[4][0] === "°" ? `${m[3]}°${m[4].slice(-1)}` : `${m[3]} ${m[4]}`;
   }
   return { rows, racks };
 }

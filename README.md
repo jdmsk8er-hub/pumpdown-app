@@ -143,3 +143,14 @@ Added R-407A, R-507A, R-454A, R-454C, R-744 (CO2), R-290 and R-600a. Every fluid
 - "Reset zoom" button next to Day / Week / Month, or double-click the graph. Changing Day/Week/Month or opening another case resets it.
 - The time labels follow what is on screen (clock times when zoomed to a day or less, day + time up to 4 days, then days / dates). The vertical scale tightens when zoomed.
 - Rack-mate compare follows the same zoom. No SQL.
+
+
+## v31: US and metric units
+No SQL and no new Netlify variables. Upload the zip contents and Commit changes.
+- Menu -> **Units & converter**: US or Metric in one tap, or set each one: °F / °C, psig / psia / kPa gauge / kPa abs / bar gauge / bar abs, ft / m. The same picker is on the Superheat & PT screen. New devices start in US units.
+- **Nothing in the database changed.** Readings are still stored in °F, and the PT math still runs in °F and psig. `src/units.js` converts what is shown and typed. The choice is saved per device, not per account.
+- Covers case, rack and location screens, the graph, briefing, alarms, service summary, Superheat & PT and its chart (2°C steps in metric). Warning / critical limits are the same real temperatures (+2°F / +6°F, shown as +1.1°C / +3.3°C). In °C, readings show "°C" so they can't be mistaken for °F.
+- Rack suction and condenser always show as gauge pressure, because the app doesn't store a location's elevation. Notes people typed are left alone.
+- **Imports:** Danfoss report PDFs in °C / kPa / bar are read and converted. CSV previews show which unit the file is in, with a °F / °C switch to check before saving. CSVs with ; columns and decimal commas work.
+- **Assistant:** the calculator tools take and return US or metric (`_lib/refrigerants.mjs`), so the AI never converts pressures itself.
+- **Quick converter:** pressure, vacuum, temperature, temperature difference, length, weight, capacity, airflow, air speed, volume.

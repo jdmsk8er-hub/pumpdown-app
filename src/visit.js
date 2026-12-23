@@ -1,5 +1,6 @@
 // "Since your last visit" and the one-tap service summary. Plain code, no AI cost.
 import { WARN_OVER, CRIT_OVER } from "./analyze.js";
+import { t, tU, dt } from "./units.js";
 
 const MIN = 60000;
 export const stat = (temp, target) => (temp > target + CRIT_OVER ? "crit" : temp > target + WARN_OVER ? "warn" : "ok");
@@ -54,7 +55,7 @@ export function fmtWhen(ms) {
   return `${DOW[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} ${h}:${two(d.getMinutes())} ${ap}`;
 }
 export const fmtDay = (ms) => { const d = new Date(ms); return `${MON[d.getMonth()]} ${d.getDate()}`; };
-const over = (c) => { const o = c.cur - c.target; return `${c.cur}° vs ${c.target}° setpoint (${o >= 0 ? "+" : ""}${+o.toFixed(1)}°)`; };
+const over = (c) => { const o = c.cur - c.target; return `${t(c.cur)} vs ${t(c.target)} setpoint (${o >= 0 ? "+" : ""}${dt(+o.toFixed(1))})`; };
 
 // opts: { checks, notes, readings, work }. analysis: { byDb, groups } from App's buildAnalysis.
 export function buildSummary({ store, caseSel, analysis, histories = {}, updates = [], nameOf = () => "", tech = "", now, opts = {} }) {
@@ -80,7 +81,7 @@ export function buildSummary({ store, caseSel, analysis, histories = {}, updates
     if (g?.rackWide) L.push(`- Rack ${r.id}: ${g.rackWide.out} of ${g.rackWide.total} cases are out at once.`);
     if (o.readings) {
       const pts = (usable(histories[c.dbId]) || []).slice(-8);
-      if (pts.length) { L.push(""); L.push("RECENT READINGS (newest last)"); pts.forEach((p) => L.push(`${fmtWhen(p.t)}: ${p.temp}°F${p.target != null ? " vs " + p.target + "°" : ""}`)); }
+      if (pts.length) { L.push(""); L.push("RECENT READINGS (newest last)"); pts.forEach((p) => L.push(`${fmtWhen(p.t)}: ${tU(p.temp)}${p.target != null ? " vs " + t(p.target) : ""}`)); }
     }
     if (o.checks && a?.checks?.length) { L.push(""); L.push("THINGS TO CHECK (general guidance)"); a.checks.forEach((x, i) => L.push(`${i + 1}) ${x}`)); }
   } else {
@@ -98,7 +99,7 @@ export function buildSummary({ store, caseSel, analysis, histories = {}, updates
       if (out.length > 15) L.push(`- and ${out.length - 15} more`);
     }
     const drift = all.filter(({ c }) => A(c)?.drifting);
-    if (drift.length) { L.push(""); L.push("WATCH (in range but drifting up)"); drift.slice(0, 8).forEach(({ c }) => L.push(`- ${c.id} ${c.name}: now ${c.cur}°, rising about ${A(c).slope}°/day`)); }
+    if (drift.length) { L.push(""); L.push("WATCH (in range but drifting up)"); drift.slice(0, 8).forEach(({ c }) => L.push(`- ${c.id} ${c.name}: now ${t(c.cur)}, rising about ${dt(A(c).slope)}/day`)); }
   }
   if (o.notes) {
     const week = updates.filter((u) => u.at > now - 7 * 86400000 && (u.body || "").trim()).sort((a, b) => a.at - b.at).slice(-8);
