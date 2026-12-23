@@ -296,6 +296,10 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const aRack  = aStore?.racks.find(r=>r.id===node.rackId);
   const aCase  = aRack?.cases.find(c=>c.id===node.caseId);
   const aRtu   = aStore?.rtus?.find(u=>u.id===node.rtuId);
+  // The open page can point at something that's gone (a teammate deleted it). Step back to the last page that still exists.
+  const exists=n=>{ if(!n.storeId) return true; const s=stores.find(x=>x.id===n.storeId); if(!s) return false; const r=n.rackId?s.racks.find(x=>x.id===n.rackId):null; if(n.rackId&&!r) return false; if(n.caseId&&!r?.cases.some(c=>c.id===n.caseId)) return false; return !n.rtuId||!!s.rtus?.some(u=>u.id===n.rtuId); };
+  const gone=!loading&&!exists(node);
+  useEffect(()=>{ if(gone) setStack(st=>{ const keep=st.filter(exists); return keep.length?keep:[{screen:"home"}]; }); },[gone]);
   const unread = alarms.filter(a=>!a.ack&&a.state==="active").length + msgs.filter(m=>!m.ack).length;
 
   useEffect(()=>{ setUnitTab(node.tab==="updates"?"updates":"overview"); setEditMode("view"); setEditVals({}); },[node.screen,node.caseId,node.rtuId]);
@@ -384,7 +388,14 @@ export default function App({ profile, onSignOut, refreshProfile }){
     catch(e){ setLocErr(e.message||"Couldn't add that location."); }
     setLocBusy(false);
   };
-  const removeStore=async(id)=>{ try{ await deleteStore(id); setConfirmDel(false); await reload(); goHome(); }catch(e){ setConfirmDel(false); alert(e.message||"Couldn't delete."); } };
+  const [delBusy,setDelBusy]=useState(false);
+  // Leave the deleted location's pages first (back to whatever was open before it), then refresh.
+  const removeStore=async(id)=>{ if(delBusy) return; setDelBusy(true);
+    try{ await deleteStore(id); }catch(e){ setConfirmDel(false); setDelBusy(false); alert(e.message||"Couldn't delete."); return; }
+    setConfirmDel(false); setDelBusy(false);
+    setStack(st=>{ const keep=st.filter(n=>n.storeId!==id); return keep.length?keep:[{screen:"home"}]; });
+    setStores(p=>p.filter(x=>x.id!==id)); setAlarms(p=>p.filter(a=>a.storeId!==id)); setImpTarget(t=>t===id?null:t);
+    window.scrollTo(0,0); await reload(); };
   const acknowledge=async()=>{ const {error}=await supabase.from("profiles").update({data_ack_at:new Date().toISOString()}).eq("id",profile.id); if(error){ setImpMsg(error.message); return; } setAcked(true); };
   const loadCsv=(t,info)=>{ const said=csvTempUnit(t); setImpUnit(said||units.temp); setImp(parseCsv(t)); setImpInfo({ ...info, csv:true, said }); };
   const onFile=async f=>{
@@ -661,7 +672,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ? <button onClick={()=>setConfirmDel(true)} style={{ ...ghost, color:P.crit }}>Delete this location</button>
           : <div style={{ ...card, padding:15, borderColor:P.crit+"66" }}>
               <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? This can't be undone.</div>
-              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button className="pd-ask" onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C" }}>Yes, delete this location</button></div>
+              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button className="pd-ask" disabled={delBusy} onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C", opacity:delBusy?.6:1 }}>{delBusy?"Deleting…":"Yes, delete this location"}</button></div>
             </div>}
       </div>
     </Wrap>
@@ -1400,7 +1411,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="units" ? UnitsPage() : node.screen==="alarms" ? AlarmScreen() : Home();
+  const screen = gone ? null : node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="units" ? UnitsPage() : node.screen==="alarms" ? AlarmScreen() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>

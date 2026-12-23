@@ -170,6 +170,8 @@ No SQL. Upload the zip contents and Commit changes. Everyone sees the "I agree" 
 - **Fonts** are served from public/fonts instead of Google. **Link source** is forgotten after 30 days, and nothing is counted when a browser sends Global Privacy Control or Do Not Track.
 - **Accessibility:** keyboard use, linked labels, real dialogs, stronger contrast, and a switch to pause the moving background.
 
-## v34: simpler menu (includes everything in v33)
+## v35: delete fix, simpler menu (includes everything in v33)
 No SQL. The menu went from a long list to five choices plus "Settings and help" (`src/Menu.jsx`). Locations, Tools and Team open a second level that slides in while the first steps back.
 Rows pulse when tapped, signing out asks for a second tap, and pulling past an edge stretches and springs back. Swipe left closes, swipe right goes back. All motion stops for "reduce motion" or "Pause moving background".
+
+**Fix:** deleting a location crashed to a blank page. It now returns to the page you were on before that location. If a teammate deletes something you have open, the app steps back instead of crashing.
