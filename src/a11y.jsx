@@ -29,14 +29,14 @@ export function Lab({ children }) {
 }
 
 // A pop-up panel: focus moves in, Tab stays inside, Escape closes it, and focus goes back where it was.
-export function Overlay({ label, onClose, style, children }) {
+export function Overlay({ label, onClose, style, className, children }) {
   const ref = useRef(null); const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
     const before = document.activeElement; const box = ref.current; box?.focus({ preventScroll: true });
     const key = (e) => {
       if (e.key === "Escape") { e.stopPropagation(); close.current?.(); return; }
       if (e.key !== "Tab" || !box) return;
-      const all = [...box.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex="0"]')].filter((x) => x.getClientRects().length);
+      const all = [...box.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex="0"]')].filter((x) => x.getClientRects().length && !x.closest("[inert]"));
       if (!all.length) { e.preventDefault(); return; }
       const first = all[0], last = all[all.length - 1], at = document.activeElement;
       if (e.shiftKey && (at === first || at === box)) { e.preventDefault(); last.focus(); }
@@ -46,7 +46,7 @@ export function Overlay({ label, onClose, style, children }) {
     document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("keydown", key, true); if (before && before.isConnected) before.focus?.({ preventScroll: true }); };
   }, []);
-  return <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} style={{ ...style, outline: "none" }}>{children}</div>;
+  return <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={className} style={{ ...style, outline: "none" }}>{children}</div>;
 }
 
 // ── moving background on / off (saved on this device) ──
@@ -66,7 +66,7 @@ export function MotionToggle({ style }) {
 }
 
 export function LegalLinks({ style }) {
-  const a = { color: P.dim, whiteSpace: "nowrap" };
+  const a = { color: P.dim, whiteSpace: "nowrap", display: "inline-block", padding: "5px 0" };
   const L = [["/terms.html", "Terms"], ["/privacy.html", "Privacy"], ["/refunds.html", "Refunds and cancellation"], ["/cookies.html", "Cookies"], ["/accessibility.html", "Accessibility"]];
   return <nav aria-label="Legal" style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", fontSize: 12, ...style }}>{L.map(([h, t]) => <a key={h} href={h} target="_blank" rel="noopener" style={a}>{t}</a>)}</nav>;
 }

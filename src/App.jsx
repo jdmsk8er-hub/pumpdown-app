@@ -12,7 +12,8 @@ import { US, T, t as tx, tU, dt as dx, diffOut, tempOut, alarmText, rackText, un
 import { useUnits, UnitsScreen } from "./Units.jsx";
 import { P, F, FB, FM, R, RB, sCol, card, lbl, inp, seg, primary, ghost, head, badge } from "./theme.js";
 import { parseCsv, csvTempUnit, rowsToF, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
-import { tap, hiddenInput, linkBtn, Lab, Overlay, MotionToggle, LegalLinks, RenewConsent, useMotionOff } from "./a11y.jsx";
+import { tap, hiddenInput, linkBtn, Lab, Overlay, RenewConsent, useMotionOff } from "./a11y.jsx";
+import Menu, { MenuStyles } from "./Menu.jsx";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -660,7 +661,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ? <button onClick={()=>setConfirmDel(true)} style={{ ...ghost, color:P.crit }}>Delete this location</button>
           : <div style={{ ...card, padding:15, borderColor:P.crit+"66" }}>
               <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? This can't be undone.</div>
-              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C" }}>Yes, delete this location</button></div>
+              <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button className="pd-ask" onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C" }}>Yes, delete this location</button></div>
             </div>}
       </div>
     </Wrap>
@@ -746,7 +747,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${P.green}`, fontSize:13, color:P.txt }}><b style={{ color:P.green }}>FREE ACCESS</b> · You have the {planById(cur)?.name||"current"} package at no charge. To change it, email {CONTACT_EMAIL}.</div>
           : live
             ? <div style={{ ...card, padding:"12px 14px", marginBottom:14, borderLeft:`4px solid ${st==="past_due"||st==="canceled"?P.crit:P.cyan}`, display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
-                <div style={{ flex:1, minWidth:180 }}><div style={{ fontFamily:F, fontSize:11, letterSpacing:1, color:P.pewter }}>STATUS</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{statusLine}</div></div>
+                <div style={{ flex:1, minWidth:180 }}><div style={{ fontFamily:F, fontSize:11, letterSpacing:1, color:P.pewter }}>STATUS</div><div style={{ fontSize:13.5, color:P.frost, marginTop:2 }}>{statusLine}</div>{planById(cur)&&<div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {planById(cur).limit} locations{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}</div>}</div>
                 {profile?.stripe_customer_id && <button disabled={!!bBusy} onClick={()=>toStripe("portal","portal")} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="portal"?"Opening…":"Manage card and invoices"}</button>}
                 {hasSub && (profile?.cancel_at_end
                   ? <button disabled={!!bBusy} onClick={()=>renewal(false)} style={{ ...ghost, opacity:bBusy?.6:1 }}>{bBusy==="renewal"?"Saving…":"Keep my subscription"}</button>
@@ -1194,7 +1195,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
           {!ackView && <button onClick={()=>ackIds(unackIds)} style={{ ...seg(false), flex:1 }}>Acknowledge all</button>}
           {!clearAsk
             ? <button onClick={()=>setClearAsk(true)} style={{ ...seg(false), flex:1 }}>{isA?"Delete all":"Clear all"}</button>
-            : <button onClick={()=>delIds(listIds)} style={{ ...seg(true,P.crit), flex:1 }}>{isA?`Delete ${list.length}? Tap to confirm`:`Clear ${list.length}? Tap to confirm`}</button>}
+            : <button className="pd-ask" onClick={()=>delIds(listIds)} style={{ ...seg(true,P.crit), flex:1 }}>{isA?`Delete ${list.length}? Tap to confirm`:`Clear ${list.length}? Tap to confirm`}</button>}
         </div>}
         {clearAsk && <div style={{ fontSize:11.5, color:P.dim, margin:"-4px 0 10px" }}>{isA?"This permanently deletes these alarms for your whole team.":"This only clears them from your bell. The notes stay on their cases."} <button onClick={()=>setClearAsk(false)} style={{ ...linkBtn, color:P.dim }}>Cancel</button></div>}
         {notifErr && <div role="alert" style={{ color:P.crit, fontSize:13, marginBottom:10 }}>{notifErr}</div>}
@@ -1425,38 +1426,13 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
       {/* drawer */}
       {sumOpen && aStore && (()=>{ const r=sumOpen.rackId?(aStore.racks||[]).find(x=>x.id===sumOpen.rackId):null; const c=r&&sumOpen.caseId?r.cases.find(x=>x.id===sumOpen.caseId):null; return <SummarySheet store={aStore} caseSel={c?{c,r}:null} analysis={AN} histories={histories} updates={storeUpd} nameOf={nameOf} tech={user.name} onClose={()=>setSumOpen(null)}/>; })()}
-      {drawer && (<>
-        <div onClick={()=>setDrawer(false)} style={{ position:"fixed", inset:0, background:"rgba(4,2,10,.6)", zIndex:40 }}/>
-        <Overlay label="Menu" onClose={()=>setDrawer(false)} style={{ position:"fixed", top:0, left:0, bottom:0, width:"90%", maxWidth:460, background:P.bg1, borderRight:`1px solid ${P.lineLt}`, zIndex:50, padding:"18px 16px", overflowY:"auto", boxShadow:`0 0 60px ${P.magenta}22` }}>
-          <div style={{ display:"flex", alignItems:"center", gap:11, paddingBottom:16, borderBottom:`1px solid ${P.line}`, marginBottom:14 }}>
-            <div style={{ width:42, height:42, borderRadius:"50%", flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:F, fontWeight:600, fontSize:15, color:P.bg0, background:`linear-gradient(135deg, ${user.tint}, ${P.pink})` }}>{user.initials}</div>
-            <div style={{ flex:1, minWidth:0 }}><div style={{ fontFamily:F, fontWeight:600, color:P.frost }}>{user.name}</div><div style={{ fontSize:11.5, color:P.dim }}>{user.role}</div></div>
-            <button onClick={()=>{ setDrawer(false); onSignOut&&onSignOut(); }} style={seg(false)}>Sign out</button>
-            <button onClick={()=>setDrawer(false)} style={seg(false)}>Close menu</button>
-          </div>
-          {!profile?.plan && profile?.parent_id && <div style={{ ...card, borderLeft:`4px solid ${PLAN_COLORS[profile.role]||P.cyan}`, padding:"12px 14px", marginBottom:12 }}>
-            <div style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{ROLE_LABEL[profile.role]||"Member"}</div>
-            <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>On {nameOf(profile.parent_id)}'s team · {stores.length} location{stores.length===1?"":"s"}</div>
-          </div>}
-          {(()=>{ const pl=planById(profile?.plan); if(!pl) return null; const col=PLAN_COLORS[pl.id]; const left=profile.trial_ends_at?Math.max(0,Math.ceil((new Date(profile.trial_ends_at)-Date.now())/86400000)):null;
-            return <div style={{ ...card, borderLeft:`4px solid ${col}`, padding:"12px 14px", marginBottom:12 }}>
-              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline" }}><span style={{ fontFamily:F, fontWeight:600, fontSize:15, color:P.frost }}>{pl.name} package</span><span style={{ fontFamily:FM, fontSize:12, color:col }}>${pl.price}/mo</span></div>
-              <div style={{ fontSize:12, color:P.dim, marginTop:4 }}>{stores.length} of {pl.limit} locations used{pl.id!=="technician"?" (whole team)":""}{circuit?` · ${circuit.used.toLocaleString()} of ${circuit.limit.toLocaleString()} circuits`:""}{profile.subscription_status==="trialing"&&left!=null?` · trial: ${left} day${left===1?"":"s"} left`:""}</div>
-              <button onClick={()=>{ go({screen:"plan"}); setDrawer(false); }} style={{ ...seg(true,col), marginTop:10 }}>Package and billing</button>
-            </div>; })()}
-          {[["All locations", goHome],["Import data", ()=>{ go({screen:"connect"}); setDrawer(false); }],["Team", ()=>{ go({screen:"team"}); setDrawer(false); }],["Activity", ()=>{ go({screen:"activity"}); setDrawer(false); }],["Superheat & PT chart", ()=>{ go({screen:"pt"}); setDrawer(false); }],["Alarm decoder", ()=>{ go({screen:"alarms"}); setDrawer(false); }],["Units & converter", ()=>{ go({screen:"units"}); setDrawer(false); }],...(isAdmin?[["Owner dashboard", ()=>{ setDrawer(false); window.location.hash="admin"; }]]:[]),...(installAvailable()?[["Add to Home Screen", ()=>{ setDrawer(false); openInstallHelp(); }]]:[])] .map(([t,fn])=>(
-            <button key={t} onClick={fn} style={{ ...primary, width:"100%", textAlign:"left", marginBottom:8, padding:"12px 14px" }}>{t}</button>
-          ))}
-          <div style={{ fontFamily:F, fontSize:11, letterSpacing:2, color:P.pewter, margin:"16px 4px 10px" }}>LOCATIONS</div>
-          {stores.map(s=>(
-            <button key={s.id} onClick={()=>{ setStack([{screen:"home"},{screen:"store",storeId:s.id}]); setDrawer(false); }} style={{ ...ghost, width:"100%", textAlign:"left", marginBottom:7, display:"flex", justifyContent:"space-between", alignItems:"center" }}>
-              <span>{s.name} <span style={{ color:P.dim, fontSize:11 }}>{s.number}</span></span>{flags(s).crit>0 && <Dot s="crit"/>}
-            </button>
-          ))}
-          <button onClick={()=>{ go({screen:"addloc"}); setDrawer(false); }} style={{ ...primary, padding:"6px 13px", fontSize:12, marginTop:4 }}>+ Add location</button>
-          <div style={{ marginTop:20, paddingTop:14, borderTop:`1px solid ${P.line}` }}><MotionToggle/><LegalLinks style={{ marginTop:10 }}/><div style={{ fontSize:11.5, color:P.pewter, marginTop:10, lineHeight:1.5 }}>Pumpdown Software LLC, doing business as Pumpdown Refrigeration. <a href={`mailto:${CONTACT_EMAIL}`} style={{ color:P.dim }}>{CONTACT_EMAIL}</a></div></div>
-        </Overlay>
-      </>)}
+      <MenuStyles/>
+      {drawer && <Menu user={user} screen={node.screen} storeId={node.storeId} isAdmin={isAdmin} canInstall={installAvailable()}
+        locations={stores.map(s=>({ id:s.id, name:s.name, number:s.number, crit:flags(s).crit }))}
+        teamHint={team.length>1?`${team.length} people`:"People, invites, activity"}
+        packageHint={(()=>{ const pl=planById(profile?.plan); if(!pl) return ""; if(profile.comped) return `${pl.name} · free access`; const left=profile.trial_ends_at?Math.max(0,Math.ceil((new Date(profile.trial_ends_at)-Date.now())/86400000)):null; return profile.subscription_status==="trialing"&&left!=null?`${pl.name} · trial, ${left} day${left===1?"":"s"} left`:`${pl.name} · ${stores.length} of ${pl.limit} locations`; })()}
+        onGo={screen=>setStack(screen==="home"?[{screen:"home"}]:[{screen:"home"},{screen}])} onStore={storeId=>setStack([{screen:"home"},{screen:"store",storeId}])}
+        onAdmin={()=>{ window.location.hash="admin"; }} onInstall={openInstallHelp} onSignOut={()=>onSignOut&&onSignOut()} onClose={()=>setDrawer(false)}/>}
 
       {/* Pumpdown floating orb */}
       {!aiOpen && (

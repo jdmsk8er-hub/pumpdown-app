@@ -169,3 +169,7 @@ No SQL. Upload the zip contents and Commit changes. Everyone sees the "I agree" 
 - **Elevation lookup** moved from Open-Meteo (its free service bars apps with subscriptions) to the US Geological Survey. US locations only; anyone else types it.
 - **Fonts** are served from public/fonts instead of Google. **Link source** is forgotten after 30 days, and nothing is counted when a browser sends Global Privacy Control or Do Not Track.
 - **Accessibility:** keyboard use, linked labels, real dialogs, stronger contrast, and a switch to pause the moving background.
+
+## v34: simpler menu (includes everything in v33)
+No SQL. The menu went from a long list to five choices plus "Settings and help" (`src/Menu.jsx`). Locations, Tools and Team open a second level that slides in while the first steps back.
+Rows pulse when tapped, signing out asks for a second tap, and pulling past an edge stretches and springs back. Swipe left closes, swipe right goes back. All motion stops for "reduce motion" or "Pause moving background".
