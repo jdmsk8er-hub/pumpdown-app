@@ -175,3 +175,10 @@ No SQL. The menu went from a long list to five choices plus "Settings and help" 
 Rows pulse when tapped, signing out asks for a second tap, and pulling past an edge stretches and springs back. Swipe left closes, swipe right goes back. All motion stops for "reduce motion" or "Pause moving background".
 
 **Fix:** deleting a location crashed to a blank page. It now returns to the page you were on before that location. If a teammate deletes something you have open, the app steps back instead of crashing.
+
+## v36: Recently deleted
+**Order:** (1) run `pumpdown-migration-v16.sql` in the Supabase SQL Editor (safe to run twice, changes no existing data), (2) upload the zip contents and Commit changes.
+- Deleting a location now keeps a full copy for 30 days (racks, circuits, readings, alarms, notes, photos). Menu -> Locations -> Recently deleted has **Restore** and **Delete forever**.
+- The database makes the copy itself, so it works no matter which screen or app version does the deleting. Package limits still apply when restoring. Deleting a whole account keeps nothing.
+- `netlify/functions/archive-sweep.mjs` runs hourly and removes expired copies and their photos. It uses the existing `SUPABASE_SERVICE_ROLE_KEY`.
+- "Units & converter" is now "Conversion Table".

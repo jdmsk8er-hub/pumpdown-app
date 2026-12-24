@@ -101,6 +101,21 @@ export async function deleteStore(id) {
   if (error) throw error;
 }
 
+// ---- Recently deleted: the database keeps a full copy for 30 days (migration v16) ----
+export async function loadDeleted() {
+  const { data, error } = await supabase.rpc("recently_deleted");
+  if (error) throw error;
+  return (data || []).map((d) => ({ id: d.id, name: d.name, number: d.number, circuits: Number(d.circuits) || 0, byId: d.deleted_by, byName: d.deleted_by_name, deletedAt: new Date(d.deleted_at).getTime(), expiresAt: new Date(d.expires_at).getTime() }));
+}
+export async function restoreLocation(id) {
+  const { error } = await supabase.rpc("restore_location", { p_id: id });
+  if (error) throw error;
+}
+export async function deleteForever(id) {
+  const { error } = await supabase.rpc("delete_location_forever", { p_id: id });
+  if (error) throw error;
+}
+
 // rows: [{ group, sys, id, name, cur, target, model, defrost, alarm }]
 // group = rack, sys = system, id = full case ID. info = { racks: { A: {suction, condenser} } }
 export async function importReadings(storeId, rows, info = {}) {

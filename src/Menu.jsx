@@ -135,11 +135,12 @@ export default function Menu({ user, screen, storeId, locations, packageHint, te
       {list.map((l, n) => row("s" + l.id, l.name, () => onStore(l.id), { i: n + 1, hint: l.number || undefined, current: storeId === l.id, alert: l.crit ? `${l.crit} critical` : "" }))}
       {q && !list.length && <p style={{ color: P.dim, fontSize: 14 }}>No location matches that.</p>}
       {row("addloc", "+ Add a location", () => onGo("addloc"), { i: list.length + 1 })}
+      {row("deleted", "Recently deleted", () => onGo("deleted"), { i: list.length + 2, current: screen === "deleted", hint: "Restore a location for up to 30 days" })}
     </>],
     tools: ["Tools", () => <>
       {row("pt", "Superheat & PT chart", () => onGo("pt"), { i: 0, current: screen === "pt", hint: "Superheat, subcooling, pressures" })}
       {row("alarms", "Alarm decoder", () => onGo("alarms"), { i: 1, current: screen === "alarms", hint: "Danfoss codes in plain English" })}
-      {row("units", "Units & converter", () => onGo("units"), { i: 2, current: screen === "units", hint: "US or metric" })}
+      {row("units", "Conversion Table", () => onGo("units"), { i: 2, current: screen === "units", hint: "Convert units, or switch US and metric" })}
     </>],
     team: ["Team", () => <>
       {row("teampage", "People", () => onGo("team"), { i: 0, current: screen === "team", hint: "Who's on your team, and invites" })}
@@ -176,7 +177,7 @@ export default function Menu({ user, screen, storeId, locations, packageHint, te
           </div>
           {group("locations", "Locations", { icon: ICON.loc, hint: `${locations.length} location${locations.length === 1 ? "" : "s"}`, alert: crit ? `${crit} need${crit === 1 ? "s" : ""} you` : "" })}
           {row("import", "Import a report", () => onGo("connect"), { icon: ICON.imp, current: screen === "connect" })}
-          {group("tools", "Tools", { icon: ICON.tools, hint: "Superheat, alarm codes, units" })}
+          {group("tools", "Tools", { icon: ICON.tools, hint: "Superheat, alarm codes, conversions" })}
           {group("team", "Team", { icon: ICON.team, hint: teamHint })}
           {packageHint && row("plan", "Package and billing", () => onGo("plan"), { icon: ICON.bill, hint: packageHint, current: screen === "plan" })}
           <button type="button" data-row="more" onClick={() => into("more")} aria-haspopup="true" style={{ background: "none", border: "none", color: P.dim, fontFamily: F, fontSize: 14, padding: "14px 4px", cursor: "pointer" }}>Settings and help ›</button>

@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import { supabase } from "./supabase.js";
-import { updateRack, loadStoreUpdates, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, ackAlarms, deleteAlarms, loadRecentNotes, setNoteStates, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
+import { loadDeleted, updateRack, loadStoreUpdates, loadUpdates, addUpdate, deleteUpdate, sendInviteEmail, loadCircuitStatus, loadStores, addStore, deleteStore, importReadings, importAlarms, loadAlarms, ackAlarm, ackAlarms, deleteAlarms, loadRecentNotes, setNoteStates, updateCase, updateStore, loadAiStatus, loadHistory, loadTeam, loadInvites, createInvite, revokeInvite, loadNotes, addNote, deleteNote, loadAudit, loadJoinRequests, checkJoinRequest, declineJoinRequest, requestSpace, removeMember, leaveTeam, moveMember, billingMode, billingCall } from "./db.js";
 import { PLANS, planById, PLAN_COLORS, ROLE_LABEL, SEAT_PRICE, TOPUP_PRICE, TOPUP_ANSWERS } from "./plans.js";
 import { CONTACT_EMAIL } from "./legal.js";
 import { installAvailable, openInstallHelp } from "./install.js";
@@ -14,6 +14,7 @@ import { P, F, FB, FM, R, RB, sCol, card, lbl, inp, seg, primary, ghost, head, b
 import { parseCsv, csvTempUnit, rowsToF, parseDanfossReport, parseAlarmCsv, extractPdfText, fileStamp } from "./importers.js";
 import { tap, hiddenInput, linkBtn, Lab, Overlay, RenewConsent, useMotionOff } from "./a11y.jsx";
 import Menu, { MenuStyles } from "./Menu.jsx";
+import Archive from "./Archive.jsx";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceArea } from "recharts";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -389,6 +390,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
     setLocBusy(false);
   };
   const [delBusy,setDelBusy]=useState(false);
+  // Only promise "you can restore it" if the database really keeps copies (migration v16 has been run).
+  const [canRestore,setCanRestore]=useState(false);
+  useEffect(()=>{ if(!confirmDel) return; let on=true; setCanRestore(false); loadDeleted().then(()=>{ if(on) setCanRestore(true); }).catch(()=>{}); return ()=>{ on=false; }; },[confirmDel]);
   // Leave the deleted location's pages first (back to whatever was open before it), then refresh.
   const removeStore=async(id)=>{ if(delBusy) return; setDelBusy(true);
     try{ await deleteStore(id); }catch(e){ setConfirmDel(false); setDelBusy(false); alert(e.message||"Couldn't delete."); return; }
@@ -671,7 +675,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {!confirmDel
           ? <button onClick={()=>setConfirmDel(true)} style={{ ...ghost, color:P.crit }}>Delete this location</button>
           : <div style={{ ...card, padding:15, borderColor:P.crit+"66" }}>
-              <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? This can't be undone.</div>
+              <div style={{ fontSize:13.5, color:P.frost, marginBottom:10 }}>Delete {aStore.name} and all of its imported data? {canRestore?"You can restore it for 30 days from Menu → Locations → Recently deleted.":"This can't be undone."}</div>
               <div style={{ display:"flex", gap:9, justifyContent:"center" }}><button onClick={()=>setConfirmDel(false)} style={ghost}>Cancel</button><button className="pd-ask" disabled={delBusy} onClick={()=>removeStore(aStore.id)} style={{ ...primary, background:"#C2183C", opacity:delBusy?.6:1 }}>{delBusy?"Deleting…":"Yes, delete this location"}</button></div>
             </div>}
       </div>
@@ -1411,7 +1415,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
     );
   };
 
-  const screen = gone ? null : node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="units" ? UnitsPage() : node.screen==="alarms" ? AlarmScreen() : Home();
+  const screen = gone ? null : node.screen==="home" ? Home() : node.screen==="store" ? Store() : node.screen==="issues" ? Issues() : node.screen==="rack" ? Rack() : node.screen==="case" ? Case() : node.screen==="rtu" ? Rtu() : node.screen==="notifications" ? Notifications() : node.screen==="truck" ? TruckStock() : node.screen==="connect" ? Connect() : node.screen==="setup" ? Setup() : node.screen==="addloc" ? AddLoc() : node.screen==="plan" ? PlanScreen() : node.screen==="team" ? Team() : node.screen==="member" ? Member() : node.screen==="leave" ? Leave() : node.screen==="activity" ? Activity() : node.screen==="pt" ? PtScreen() : node.screen==="units" ? UnitsPage() : node.screen==="deleted" ? <Wrap><Crumb path={["Recently deleted"]} onBack={back}/><Archive myId={profile?.id} onRestored={async id=>{ await reload(); setStack([{screen:"home"},{screen:"store",storeId:id}]); }}/></Wrap> : node.screen==="alarms" ? AlarmScreen() : Home();
 
   return (
     <div style={{ minHeight:"100vh", background:`radial-gradient(130% 90% at 80% -10%, #1A0E2E 0%, ${P.bg1} 45%, ${P.bg0} 100%)`, color:P.txt, fontFamily:FB, position:"relative", overflow:"hidden" }}>

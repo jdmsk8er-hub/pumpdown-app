@@ -43,7 +43,7 @@ export function UnitsScreen() {
       <div style={{ ...card, padding: 14, marginBottom: 8 }}><UnitsPicker /></div>
       <div style={{ fontSize: 11, color: P.pewter, lineHeight: 1.5, margin: "0 2px 22px" }}>Your saved readings don't change, only how they're shown. Notes your team typed stay exactly as written.</div>
 
-      <div role="heading" aria-level={1} style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 10 }}>Quick converter</div>
+      <div role="heading" aria-level={1} style={{ fontFamily: F, fontWeight: 600, fontSize: 20, color: P.frost, marginBottom: 10 }}>Conversion Table</div>
       <div style={{ ...card, padding: 14 }}>
         <div style={{ display: "grid", gap: 10 }}>
           <div><label style={lbl} htmlFor="cv-cat">Convert</label><select id="cv-cat" style={{ ...inp, appearance: "auto" }} value={cat} onChange={(e) => { setCat(e.target.value); setUi(0); }}>{CONVERT.map((z) => <option key={z.id} value={z.id} style={OPT}>{z.name}</option>)}</select></div>

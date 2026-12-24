@@ -80,7 +80,7 @@ export function rackText(s, u = cur) {
 }
 export const unitsSentence = (u = cur) => `${u.temp === "C" ? "°C" : "°F"}, ${pressLabel(u.press)}, ${u.elev === "m" ? "meters" : "feet"}`;
 
-// ---------- quick converter. Each unit is [label, how many base units in one]. Exact definitions. ----------
+// ---------- conversion table. Each unit is [label, how many base units in one]. Exact definitions. ----------
 export const CONVERT = [
   { id: "press", name: "Pressure", note: "Converts like for like: gauge to gauge, or absolute to absolute. To go between gauge and absolute (psig to psia), use the Superheat & PT screen, which knows your elevation.",
     units: [["psi", 6894.757293168], ["kPa", 1000], ["bar", 100000], ["MPa", 1000000], ["kg/cm²", 98066.5], ["inH₂O (39°F / 4°C)", 249.08891]] },

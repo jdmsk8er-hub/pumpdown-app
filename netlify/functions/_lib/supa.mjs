@@ -25,6 +25,17 @@ export async function svcRpc(name, args) {
   return body;
 }
 
+// Deletes photo files (paths inside the private case-photos bucket). Files that are already gone are not an error.
+export async function deletePhotos(paths) {
+  if (!paths.length) return;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) { const e = new Error("not_configured"); e.code = "not_configured"; throw e; }
+  const headers = { "Content-Type": "application/json", apikey: key };
+  if (key.startsWith("eyJ")) headers.Authorization = `Bearer ${key}`;
+  const res = await fetch(`${SB_URL}/storage/v1/object/case-photos`, { method: "DELETE", headers, body: JSON.stringify({ prefixes: paths }), signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`storage ${res.status}`);
+}
+
 export async function anonRpc(name, args) {
   const res = await fetch(`${SB_URL}/rest/v1/rpc/${name}`, { method: "POST", headers: { "Content-Type": "application/json", apikey: ANON }, body: JSON.stringify(args || {}), signal: AbortSignal.timeout(8000) });
   const txt = await res.text(); let body = null; try { body = txt ? JSON.parse(txt) : null; } catch {}
