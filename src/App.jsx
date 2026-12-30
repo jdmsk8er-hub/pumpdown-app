@@ -145,6 +145,8 @@ function buildContext({ stores, alarms, node, aStore, aRack, aCase, hist, nameOf
   return out;
 }
 
+const TOUCH=(()=>{ try{ return window.matchMedia("(any-pointer: coarse)").matches; }catch(e){ return false; } })();   // has a touch screen
+
 const limitMessage=(reason,st)=>{
   const d=st?.resets_at?new Date(st.resets_at).toLocaleDateString([], { month:"short", day:"numeric", timeZone:"UTC" }):"next month";
   if(reason==="month_limit") return `You've used this month's AI allowance. It resets ${d}. Your whole team shares one allowance. The account owner can add more AI from the menu → Package and billing.`;
@@ -263,6 +265,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
 
   const [range,setRange]=useState("Month");
   const [zoom,setZoom]=useState(null);   // {from,to} when the case graph is zoomed in; null = full range
+  const [zoomArm,setZoomArm]=useState(false);   // touch screens: the next drag picks an area to zoom instead of moving the marker
   const [sel,setSel]=useState(null);     // {a,b} point indexes while dragging a zoom box
   const dragRef=useRef(null);
   const [compare,setCompare]=useState(false);
@@ -356,7 +359,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const refreshStoreExtras=()=>{ if(!aStore) return; Promise.all([loadNotes(aStore.id),loadAudit(aStore.id,30)]).then(([n,a])=>{ setNotes(n); setAudit(a); }).catch(()=>{}); };
   useEffect(()=>{ if(node.screen!=="store"||!aStore) return; setNotes([]); setAudit([]); setEditStore(false); setConfirmDel(false); refreshStoreExtras(); },[node.screen,node.storeId,stores]);
   useEffect(()=>{ setRackEdit(false); },[node.screen,node.storeId,node.rackId]);
-  useEffect(()=>{ setMatePick([]); setCompare(false); setZoom(null); setSel(null); },[node.caseId,node.rackId]);
+  useEffect(()=>{ setMatePick([]); setCompare(false); setZoom(null); setSel(null); setZoomArm(false); },[node.caseId,node.rackId]);
   const loadReqs=async()=>{ try{ let rs=await loadJoinRequests(); let joined=false; for(const r of rs.filter(x=>x.fits)){ try{ const c=await checkJoinRequest(r.id); if(c.status==="joined") joined=true; }catch(e){} } if(joined){ await reload(); rs=await loadJoinRequests(); setJoinMsg("A waiting request now fits and has been completed."); } setJoinReqs(rs); }catch(e){ setJoinReqs([]); } };
   useEffect(()=>{ if(node.screen==="team"){ loadInvites().then(setInvites).catch(()=>{}); loadReqs(); setJoinMsg(""); } if(node.screen==="activity") loadAudit(null,100).then(setAudit).catch(()=>{}); },[node.screen]);
   const nameOf=id=>team.find(m=>m.id===id)?.username||"Former member";
@@ -437,15 +440,15 @@ export default function App({ profile, onSignOut, refreshProfile }){
   const spanDays=caseData.length>1?(caseData[caseData.length-1].t-caseData[0].t)/DAY:0;
   const fmtX=t=>{ const d=new Date(t); const hm=`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; const dn=["Su","Mo","Tu","We","Th","Fr","Sa"][d.getDay()];
     return spanDays<=1.6?hm:spanDays<=4?`${dn} ${hm}`:range==="Day"?hm:range==="Week"&&Date.now()-lastRead<7*DAY?dn:`${d.getMonth()+1}/${d.getDate()}`; };
-  // Drag across the graph to zoom. Mouse: click and drag. Phone: drag sideways (up and down still scrolls the page).
+  // Mouse: hover shows the marker, click and drag zooms. Touch: dragging sideways moves the marker; tapping "Zoom" makes the next drag pick an area (up and down still scrolls the page).
   // Turn a finger / mouse position into a data point. The plot's real left and right edges are read from the graph's own grid lines, so it stays exact on any screen size.
   const idxAt=e=>{ const box=e.currentTarget.getBoundingClientRect(); const N=caseData.length; if(N<2) return 0;
     let l=box.left+26, r=box.right-14; const g=e.currentTarget.querySelector(".recharts-cartesian-grid-horizontal line, .recharts-cartesian-grid line");
     if(g){ const gb=g.getBoundingClientRect(); if(gb.width>20){ l=gb.left; r=gb.right; } }
     const f=Math.min(1,Math.max(0,(e.clientX-l)/Math.max(1,r-l))); return Math.round(f*(N-1)); };
-  const zDown=e=>{ if(e.pointerType==="mouse"&&e.button!==0) return; dragRef.current={ x0:e.clientX, i0:idxAt(e), on:false }; };
+  const zDown=e=>{ if(e.pointerType==="mouse"?e.button!==0:!zoomArm) return; dragRef.current={ x0:e.clientX, i0:idxAt(e), on:false }; };
   const zMove=e=>{ const d=dragRef.current; if(!d) return; if(!d.on){ if(Math.abs(e.clientX-d.x0)<8) return; d.on=true; try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){} } setSel({ a:d.i0, b:idxAt(e) }); };
-  const zUp=e=>{ const d=dragRef.current; dragRef.current=null; if(!d||!d.on) return; const i1=idxAt(e), a=Math.min(d.i0,i1), b=Math.max(d.i0,i1); setSel(null); if(b-a>=2&&caseData[a]&&caseData[b]) setZoom({ from:caseData[a].t, to:caseData[b].t }); };
+  const zUp=e=>{ const d=dragRef.current; dragRef.current=null; if(!d||!d.on) return; const i1=idxAt(e), a=Math.min(d.i0,i1), b=Math.max(d.i0,i1); setSel(null); if(b-a>=2&&caseData[a]&&caseData[b]) { setZoom({ from:caseData[a].t, to:caseData[b].t }); setZoomArm(false); } };
   const zCancel=()=>{ dragRef.current=null; setSel(null); };
 
   const mutateUnit = fn => setStores(prev=>prev.map(s=>{
@@ -1084,8 +1087,9 @@ export default function App({ profile, onSignOut, refreshProfile }){
         {unitTabBar()}
         {unitTab==="overview" && <>
           <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", marginBottom:10 }}>
-            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>{ setRange(rk); setZoom(null); }} aria-pressed={range===rk} style={seg(range===rk)}>{rk}</button>)}
-            {zoom&&<button onClick={()=>setZoom(null)} style={seg(true,P.cyan)} data-testid="reset-zoom">Reset zoom</button>}
+            {Object.keys(RANGES).map(rk=><button key={rk} onClick={()=>{ setRange(rk); setZoom(null); setZoomArm(false); }} aria-pressed={range===rk} style={seg(range===rk)}>{rk}</button>)}
+            {TOUCH&&<button onClick={()=>setZoomArm(z=>!z)} aria-pressed={zoomArm} style={seg(zoomArm,P.violet)} data-testid="arm-zoom">Zoom</button>}
+            {zoom&&<button onClick={()=>{ setZoom(null); setZoomArm(false); }} style={seg(true,P.cyan)} data-testid="reset-zoom">Reset zoom</button>}
             <div style={{ flex:1 }}/><button onClick={()=>setCompare(c=>!c)} aria-expanded={compare} style={seg(compare,P.magenta)}>Compare rack-mates{picked.length?` · ${picked.length}`:""}</button>
           </div>
           {lastRead>0 && <div data-testid="last-update" style={{ fontSize:11.5, color:P.crit, margin:"0 2px 8px" }}>Last update: {new Date(lastRead).toLocaleString([], { month:"short", day:"numeric", ...(new Date(lastRead).getFullYear()!==new Date().getFullYear()?{ year:"numeric" }:{}), hour:"numeric", minute:"2-digit" })}</div>}
@@ -1123,7 +1127,7 @@ export default function App({ profile, onSignOut, refreshProfile }){
             </ResponsiveContainer>
             </div>
             {compare && picked.length>0 && <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"4px 10px 6px", fontSize:11, fontFamily:F }}><span style={{ color:P.frost }}>● {aCase.id}</span>{picked.map(m=><span key={m.id} style={{ color:mateColor(m.id) }}>● {m.id} {m.name}</span>)}</div>}
-            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:11, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tx(Number(aCase.target)+2)})</span><span><span style={{ color:P.crit }}>■</span> critical (over {tx(Number(aCase.target)+6)})</span><span style={{ marginLeft:"auto" }}>{zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
+            <div style={{ display:"flex", gap:14, flexWrap:"wrap", padding:"2px 10px 6px", fontSize:11, fontFamily:F, color:P.dim }}><span><span style={{ color:P.green }}>■</span> in range</span><span><span style={{ color:P.amber }}>■</span> warning (over {tx(Number(aCase.target)+2)})</span><span><span style={{ color:P.crit }}>■</span> critical (over {tx(Number(aCase.target)+6)})</span><span style={{ marginLeft:"auto" }}>{TOUCH?(zoomArm?"Drag across the part you want to zoom in on.":"Drag to move the marker. Tap Zoom to pick an area."):zoom?"Zoomed in. Double-click or tap Reset zoom to go back.":"Drag across the graph to zoom in."}</span></div>
           </div>
           {(()=>{ const a=anOf(aCase); const old=aCase.remark&&!String(aCase.remark).startsWith("No analysis")?aCase.remark:""; return (
           <div style={{ background:P.violet+"18", border:`1px solid ${P.violet}66`, borderLeft:`3px solid ${P.violet}`, borderRadius:R, padding:"12px 15px", marginBottom:10 }}>

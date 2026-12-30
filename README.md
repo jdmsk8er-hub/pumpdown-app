@@ -189,3 +189,8 @@ Rows pulse when tapped, signing out asks for a second tap, and pulling past an e
 - If the cost can't be saved, the amount set aside is charged. If it can't be set aside, there is no AI call.
 - Only the server can write to the AI meter. `ask.mjs` now needs `SUPABASE_SERVICE_ROLE_KEY` (already in Netlify for billing).
 - All free trials together share $5.00 of AI per 24 hours. Change it: `update app_settings set value='10000000' where key='ai_trial_daily_micro';` (1,000,000 = $1.00)
+
+## v38: move the graph marker on a phone
+No SQL. Includes v37 (if v37 and `pumpdown-migration-v17.sql` are already live, just upload this).
+- On a touch screen, dragging across a case graph moves the marker. To zoom, tap **Zoom**, then drag across the part you want. It switches itself off after each zoom.
+- With a mouse nothing changed: hover shows the marker, click and drag zooms.
