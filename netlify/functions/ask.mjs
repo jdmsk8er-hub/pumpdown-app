@@ -1,11 +1,10 @@
 // Pumpdown AI assistant - server side.
-// The browser never sees the Anthropic key. Every request is checked against the signed-in user's
-// plan and monthly AI allowance (ai_status in Supabase) before any AI call is made, and the real
-// cost of each answer is written to the usage ledger (ai_record).
+// The browser never sees the Anthropic key. Before any AI call, the database checks the person's limits AND
+// sets the likely cost aside in one locked step (ai_reserve). Afterwards the real cost replaces it (ai_settle).
+// If the cost can't be set aside, no AI call is made. If the real cost can't be saved, the amount set aside is charged.
 import { CALC_TOOLS, runCalcTool } from "./_lib/refrigerants.mjs";
+import { userFromToken, svcRpc } from "./_lib/supa.mjs";
 
-const SB_URL = process.env.SUPABASE_URL || "https://lxahghuodkjcatgjblvj.supabase.co";
-const SB_KEY = process.env.SUPABASE_ANON_KEY || "sb_publishable_IiHTb64Oe5z5ptY7HekWmA_WYRxbDqt";
 const MODEL = process.env.AI_MODEL || "claude-sonnet-5-5";
 
 // USD per million tokens. Micro-dollars = tokens x price, so no extra math needed.
@@ -38,23 +37,22 @@ HOW TO ANSWER:
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
-async function rpc(name, token, args) {
-  const res = await fetch(`${SB_URL}/rest/v1/rpc/${name}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: SB_KEY, Authorization: `Bearer ${token}` },
-    body: JSON.stringify(args || {}),
-  });
-  if (res.status === 401 || res.status === 403) { const e = new Error("auth"); e.code = "auth"; throw e; }
-  if (!res.ok) { const t = await res.text().catch(() => ""); const e = new Error("db " + res.status + " " + t.slice(0, 200)); e.code = "db"; throw e; }
-  const txt = await res.text();
-  return txt ? JSON.parse(txt) : null;
-}
-
 const costMicro = (model, u) => {
   const p = priceFor(model);
   const raw = (u.input || 0) * p.in + (u.cw || 0) * p.cw + (u.cr || 0) * p.cr + (u.output || 0) * p.out;
   return Math.ceil(raw * 1.05); // 5% cushion so rounding never favours the customer
 };
+
+// Deliberately high guess of what one model call can cost: text size -> tokens, plus the longest allowed answer
+const FIXED_BYTES = Buffer.byteLength(SYSTEM) + Buffer.byteLength(JSON.stringify(CALC_TOOLS));
+const callEstimate = (messages) => costMicro(MODEL, { cw: Math.ceil((FIXED_BYTES + Buffer.byteLength(JSON.stringify(messages))) / 2.5), output: LIMITS.maxTokens });
+
+async function settle(id, cost, use) {
+  for (let i = 0; i < 3; i++) {
+    try { await svcRpc("ai_settle", { p_id: id, p_cost: cost, p_in: use.input + use.cw + use.cr, p_out: use.output }); return; }
+    catch (e) { console.error("ai_settle failed:", e.message); }
+  }
+}
 
 function cleanMessages(raw, context) {
   if (!Array.isArray(raw) || !raw.length) return null;
@@ -101,25 +99,40 @@ export default async (req) => {
   if (!cleaned) return json({ error: "Nothing to answer.", reason: "bad_request" }, 400);
   if (cleaned.tooLong) return json({ error: `Keep each message under ${LIMITS.msgChars} characters.`, reason: "too_long" }, 400);
 
-  // 1) Gate: plan, month allowance, daily cap, rate limit
+  // 1) Who is asking? Then check every limit and set the cost aside, all before spending anything
+  let user;
+  try { user = await userFromToken(token); }
+  catch { return json({ error: "Couldn't check your sign-in. Try again.", reason: "busy" }, 503); }
+  if (!user) return json({ error: "Please sign in again.", reason: "auth" }, 401);
+
+  const reserved = Math.min(1000000, callEstimate(cleaned.msgs) * LIMITS.loops);
   let status;
-  try { status = await rpc("ai_status", token); }
-  catch (e) { return e.code === "auth" ? json({ error: "Please sign in again.", reason: "auth" }, 401) : json({ error: "Couldn't check your plan. Try again.", reason: "db" }, 502); }
-  if (!status?.ok) return json({ error: "limit", reason: status?.reason || "limit", status }, 429);
+  try { status = await svcRpc("ai_reserve", { p_uid: user.id, p_micro: reserved }); }
+  catch (e) {
+    console.error("ai_reserve failed:", e.message);
+    return e.code === "not_configured" ? json({ error: "The AI assistant isn't switched on yet.", reason: "not_configured" }, 503)
+      : json({ error: "Couldn't check your plan. Try again in a moment.", reason: "busy" }, 503);
+  }
+  if (status?.reason === "trial_pool") return json({ error: "The free trial AI is at its limit for today. Try again tomorrow. Everything else in the app still works.", reason: "busy" }, 503);
+  if (!status?.ok || !status.id) return json({ error: "limit", reason: status?.reason || "limit", status }, 429);
 
   // 2) Ask the model (with calculator tools), summing the real token usage
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), LIMITS.deadlineMs);
   const use = { input: 0, cw: 0, cr: 0, output: 0 };
   let text = "";
+  let inFlight = 0;   // guess for a call we haven't heard back from yet
   try {
     const messages = cleaned.msgs;
     for (let i = 0; i < LIMITS.loops; i++) {
+      inFlight = callEstimate(messages);
+      if (i > 0 && costMicro(MODEL, use) + inFlight > reserved) { text = text || "I ran out of steps on that one. Try asking it a little more simply."; break; }
       const data = await callAnthropic({
         model: MODEL, max_tokens: LIMITS.maxTokens,
         system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
         tools: CALC_TOOLS, messages,
       }, ctl.signal);
+      inFlight = 0;
       const u = data.usage || {};
       use.input += u.input_tokens || 0; use.cw += u.cache_creation_input_tokens || 0; use.cr += u.cache_read_input_tokens || 0; use.output += u.output_tokens || 0;
       const content = data.content || [];
@@ -133,20 +146,19 @@ export default async (req) => {
   } catch (e) {
     clearTimeout(timer);
     console.error("ask failed:", e.message);
-    // Anything already spent is still billed to the ledger so failures can't be used to dodge the meter
-    const spent = costMicro(MODEL, use);
-    if (spent > 0) { try { await rpc("ai_record", token, { cost: spent, in_tok: use.input + use.cw + use.cr, out_tok: use.output }); } catch {} }
+    // Finished calls are always billed. A call that was cut off may still have cost money, so its guess is billed too.
+    // A call Anthropic refused (it answered with an error) costs nothing.
+    await settle(status.id, costMicro(MODEL, use) + (e.status ? 0 : inFlight), use);
     const busy = e.status === 429 || e.status === 529 || e.status === 503 || e.name === "AbortError";
     return json({ error: busy ? "The assistant is busy. Try again in a moment." : "The assistant hit a problem. Try again.", reason: busy ? "busy" : "ai_error" }, busy ? 503 : 502);
   }
   clearTimeout(timer);
 
-  // 3) Bill it
-  const cost = costMicro(MODEL, use);
-  try { await rpc("ai_record", token, { cost, in_tok: use.input + use.cw + use.cr, out_tok: use.output }); }
-  catch (e) { console.error("ai_record failed:", e.message); }
-  let after = status;
-  try { after = await rpc("ai_status", token); } catch {}
+  // 3) Swap the amount set aside for the real cost
+  await settle(status.id, costMicro(MODEL, use), use);
+  const { id: _id, ...before } = status;
+  let after = before;
+  try { after = await svcRpc("ai_calc", { p_uid: user.id }); } catch {}
 
   return json({ text: text || "I don't have an answer for that. Can you give me a bit more detail?", status: after });
 };

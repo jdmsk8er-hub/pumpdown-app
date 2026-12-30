@@ -182,3 +182,10 @@ Rows pulse when tapped, signing out asks for a second tap, and pulling past an e
 - The database makes the copy itself, so it works no matter which screen or app version does the deleting. Package limits still apply when restoring. Deleting a whole account keeps nothing.
 - `netlify/functions/archive-sweep.mjs` runs hourly and removes expired copies and their photos. It uses the existing `SUPABASE_SERVICE_ROLE_KEY`.
 - "Units & converter" is now "Conversion Table".
+
+## v37: AI limits can't be beaten
+**Order (different from usual):** (1) upload the zip contents and Commit changes, wait for Netlify to say Published, (2) run `pumpdown-migration-v17.sql`. The AI chat is off between the two steps, on purpose.
+- The cost of an answer is set aside before the AI call and corrected after. Sending many questions at once no longer gets past the limits. Two questions at a time per person, 8 a minute.
+- If the cost can't be saved, the amount set aside is charged. If it can't be set aside, there is no AI call.
+- Only the server can write to the AI meter. `ask.mjs` now needs `SUPABASE_SERVICE_ROLE_KEY` (already in Netlify for billing).
+- All free trials together share $5.00 of AI per 24 hours. Change it: `update app_settings set value='10000000' where key='ai_trial_daily_micro';` (1,000,000 = $1.00)
